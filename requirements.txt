@@ -5,7 +5,12 @@ python-pptx>=1.0.2
 pydantic>=2.14.4
 python-dotenv>=1.2.4
 
+# Phase B (web interface)
+fastapi>=0.165.0
+uvicorn>=0.54.0
+
 # Dev
 pytest>=9.2.0
+httpx>=0.28.1
 
 # System tools (installed with Homebrew, not pip): yt-dlp, ffmpeg
