@@ -1,0 +1,30 @@
+{
+ "fetched_at": "2026-11-28",
+ "note": "Real TWSE responses trimmed to a few companies and the fields the provider needs. Values are untouched.",
+ "sources": {
+  "company_basic.json": "https://openapi.twse.com.tw/v1/opendata/t187ap03_L",
+  "income_general.json": "https://openapi.twse.com.tw/v1/opendata/t187ap06_L_ci",
+  "balance_general.json": "https://openapi.twse.com.tw/v1/opendata/t187ap07_L_ci",
+  "stock_day_all.json": "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL",
+  "stock_day_2330.json": "https://www.twse.com.tw/exchangeReport/STOCK_DAY?response=json&date=20261101&stockNo=2330"
+ },
+ "companies": [
+  "2330",
+  "2308",
+  "3711",
+  "2317",
+  "2454",
+  "2303",
+  "3661",
+  "1301",
+  "6505",
+  "2882"
+ ],
+ "facts_to_test_against": {
+  "financial_company_without_financials": "2882 is in company_basic and stock_day_all but not in income/balance (financial industry uses other datasets)",
+  "amount_unit": "income/balance amounts are in thousand TWD (仟元); 億元 = value / 1e5",
+  "date_format": "STOCK_DAY_ALL Date is a ROC date string, e.g. 1151127 = 2026-11-27",
+  "fiscal_period": "年度 is a ROC year; income amounts are cumulative year to date through 季別",
+  "name_matching": "exact 簡稱, then 簡稱 without -KY, then a unique prefix of at least two characters"
+ }
+}
