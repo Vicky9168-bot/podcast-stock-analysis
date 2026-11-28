@@ -1,6 +1,7 @@
 import json
 import subprocess
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -197,3 +198,104 @@ def test_detect_channel_mode(channel, expected):
 
 def test_video_info_exposes_channel_mode():
     assert video_info(channel="游庭皓的財經皓角").channel_mode == ChannelMode.SUMMARY_ONLY
+
+
+# --- fetch_subtitles --------------------------------------------------------
+
+CAPTIONS = "WEBVTT\n\n00:00:01.000 --> 00:00:03.500\n今天聊台積電\n\n00:00:04.000 --> 00:00:06.000\n外資買超\n"
+
+
+class CaptionRunner:
+    """Behaves like yt-dlp: writes the requested caption files into the -o folder."""
+
+    def __init__(self, files=None, returncode=0, stderr=""):
+        self.files = files or {}  # language -> file text
+        self.returncode = returncode
+        self.stderr = stderr
+        self.calls = []
+
+    def __call__(self, command, **kwargs):
+        self.calls.append(command)
+        folder = Path(command[command.index("-o") + 1]).parent
+        wanted = command[command.index("--sub-langs") + 1].split(",")
+        for language, text in self.files.items():
+            if language in wanted:  # like yt-dlp, only the requested languages are written
+                (folder / f"abc123.{language}.vtt").write_text(text, encoding="utf-8")
+        return completed(stderr=self.stderr, returncode=self.returncode)
+
+
+def test_subtitles_become_a_transcript():
+    runner = CaptionRunner({"zh-TW": CAPTIONS})
+    transcript = YoutubeService(runner=runner).fetch_subtitles(video_info())
+    assert transcript.model == "youtube-captions"
+    assert transcript.language == "zh-TW"
+    assert transcript.audio_name == "abc123.zh-TW.vtt"
+    assert [(s.start, s.end, s.text) for s in transcript.segments] == [
+        (1.0, 3.5, "今天聊台積電"),
+        (4.0, 6.0, "外資買超"),
+    ]
+    assert transcript.duration_seconds == 6.0
+    assert transcript.to_text() == "今天聊台積電\n外資買超"
+
+
+def test_subtitle_request_asks_only_for_the_taiwan_caption_track():
+    runner = CaptionRunner({"zh-TW": CAPTIONS})
+    YoutubeService(runner=runner).fetch_subtitles(video_info())
+    command = runner.calls[0]
+    assert "--skip-download" in command  # nothing but the caption file is downloaded
+    assert "--write-subs" in command and "--write-auto-subs" in command
+    assert command[command.index("--sub-langs") + 1] == "zh-TW"
+    assert command[command.index("--sub-format") + 1] == "vtt"
+    assert command[-1] == URL
+
+
+def test_one_request_per_language_and_the_first_hit_ends_the_search():
+    # Asking yt-dlp for several languages at once sends a burst of requests that YouTube answers
+    # with HTTP 429, so each language is a separate call and later ones are not tried after a hit.
+    runner = CaptionRunner({"zh-Hant": CAPTIONS.replace("台積電", "第二選擇"), "zh-TW": CAPTIONS})
+    transcript = YoutubeService(runner=runner).fetch_subtitles(video_info(), languages=("zh-TW", "zh-Hant"))
+    assert transcript.language == "zh-TW"
+    assert "台積電" in transcript.to_text()
+    assert len(runner.calls) == 1
+
+
+def test_the_next_language_is_tried_only_when_the_first_has_no_captions():
+    runner = CaptionRunner({"zh-Hant": CAPTIONS})
+    transcript = YoutubeService(runner=runner).fetch_subtitles(video_info(), languages=("zh-TW", "zh-Hant"))
+    assert transcript.language == "zh-Hant"
+    assert [call[call.index("--sub-langs") + 1] for call in runner.calls] == ["zh-TW", "zh-Hant"]
+
+
+def test_a_video_without_captions_returns_none():
+    assert YoutubeService(runner=CaptionRunner()).fetch_subtitles(video_info()) is None
+
+
+def test_a_caption_file_without_cues_counts_as_no_captions():
+    runner = CaptionRunner({"zh-TW": "WEBVTT\n"})
+    assert YoutubeService(runner=runner).fetch_subtitles(video_info()) is None
+
+
+def test_languages_can_be_chosen():
+    runner = CaptionRunner({"en": CAPTIONS})
+    transcript = YoutubeService(runner=runner).fetch_subtitles(video_info(), languages=("en",))
+    assert transcript.language == "en"
+    assert runner.calls[0][runner.calls[0].index("--sub-langs") + 1] == "en"
+
+
+def test_a_failed_lookup_is_an_error_not_no_captions():
+    runner = CaptionRunner(returncode=1, stderr="ERROR: Unable to download video subtitles: HTTP Error 429")
+    with pytest.raises(YoutubeError, match="429"):
+        YoutubeService(runner=runner).fetch_subtitles(video_info())
+
+
+def test_a_malformed_caption_file_is_an_error():
+    runner = CaptionRunner({"zh-TW": "WEBVTT\n\nbad --> worse\n字幕\n"})
+    with pytest.raises(YoutubeError, match="captions could not be read"):
+        YoutubeService(runner=runner).fetch_subtitles(video_info())
+
+
+def test_the_temporary_caption_folder_is_removed():
+    runner = CaptionRunner({"zh-TW": CAPTIONS})
+    YoutubeService(runner=runner).fetch_subtitles(video_info())
+    folder = Path(runner.calls[0][runner.calls[0].index("-o") + 1]).parent
+    assert not folder.exists()

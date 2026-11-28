@@ -2,15 +2,23 @@
 
 import json
 import subprocess
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 
+from core.captions import CaptionError, parse_vtt
+from models.transcript_data import Transcript
 from models.video_data import VideoInfo
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
 AUDIO_FORMAT = "bestaudio[ext=m4a]/bestaudio"
+# Only the Taiwan Traditional Chinese track. Other Chinese labels are often YouTube's machine
+# translation of another language, which is worse than transcribing the audio, and simplified
+# captions would need converting. Videos without this track fall back to Whisper.
+SUBTITLE_LANGUAGES = ("zh-TW",)
+CAPTIONS_MODEL = "youtube-captions"  # stored in Transcript.model, where Whisper writes its model name
 INFO_TIMEOUT_SECONDS = 60
 DOWNLOAD_TIMEOUT_SECONDS = 1800
 _PARTIAL_SUFFIXES = {".part", ".ytdl", ".temp"}
@@ -73,6 +81,54 @@ class YoutubeService:
         if path is None or not path.is_file():
             raise YoutubeError("Download finished but the audio file was not found")
         return path
+
+    def fetch_subtitles(
+        self, info: VideoInfo, languages: Sequence[str] = SUBTITLE_LANGUAGES
+    ) -> Transcript | None:
+        """The video's own captions as a transcript, or None when it has none in ``languages``.
+
+        Languages are tried one at a time, in order, and the first one found wins: asking yt-dlp
+        for several at once sends a burst of requests that YouTube answers with HTTP 429. Uploaded
+        captions are preferred over auto-generated ones. Network and yt-dlp failures raise
+        ``YoutubeError`` rather than returning None, so a failed lookup is never mistaken for
+        "no captions".
+        """
+        for language in languages:
+            transcript = self._fetch_caption_track(info, language)
+            if transcript is not None:
+                return transcript
+        return None
+
+    def _fetch_caption_track(self, info: VideoInfo, language: str) -> Transcript | None:
+        with tempfile.TemporaryDirectory(prefix="captions-") as folder:
+            self._run(
+                [
+                    "--skip-download",
+                    "--write-subs",
+                    "--write-auto-subs",
+                    "--sub-langs", language,
+                    "--sub-format", "vtt",
+                    "-o", str(Path(folder) / "%(id)s"),
+                    info.url,
+                ],
+                timeout=INFO_TIMEOUT_SECONDS,
+            )
+            path = Path(folder) / f"{info.video_id}.{language}.vtt"
+            if not path.is_file():
+                return None
+            try:
+                segments = parse_vtt(path.read_text(encoding="utf-8"))
+            except CaptionError as exc:
+                raise YoutubeError(f"The captions could not be read: {exc}") from exc
+        if not segments:
+            return None
+        return Transcript(
+            audio_name=f"{info.video_id}.{language}.vtt",
+            model=CAPTIONS_MODEL,
+            language=language,
+            duration_seconds=max(segment.end for segment in segments),
+            segments=segments,
+        )
 
     def _run(self, args: list[str], timeout: int) -> subprocess.CompletedProcess:
         command = [self._binary, "--no-update", "--no-playlist", "--no-warnings", *args]
