@@ -60,18 +60,18 @@ def compute_card_numbers(
     cash = estimates.cash if estimates else 0.0
     wacc = estimates.wacc if estimates else DEFAULT_WACC
 
-    capital_gross = financials.equity_total + debt
-    capital = capital_gross - cash
+    capital = financials.equity_total + debt - cash
     roic = nopat / capital if capital > 0 else None
     spread = roic - wacc if roic is not None else None
 
-    # Same as the skill: the scenario capital turn uses capital before subtracting cash.
+    # Scenarios use the same cash-netted capital as ``roic``, so the two are comparable. (The
+    # skill's script divides by capital before cash, which made the scenarios look far lower.)
     scenario_roic: dict[str, float] = {}
-    if estimates and capital_gross > 0:
-        asset_turn = financials.revenue * 4 / quarters / capital_gross
+    if estimates and capital > 0:
+        capital_turn = financials.revenue * 4 / quarters / capital
         margins = estimates.scenario_opm
         scenario_roic = {
-            name: margin * (1 - tax_rate) * asset_turn
+            name: margin * (1 - tax_rate) * capital_turn
             for name, margin in (("trough", margins.trough), ("mid", margins.mid), ("peak", margins.peak))
         }
 

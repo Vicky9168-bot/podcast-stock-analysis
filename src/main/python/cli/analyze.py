@@ -180,6 +180,13 @@ def format_card(card: StockCard) -> str:
     if numbers.scenario_roic:
         names = {"trough": "谷底", "mid": "中位", "peak": "高點"}
         lines.append("  情境 ROIC（估）：" + "、".join(f"{names.get(k, k)} {_pct(v)}" for k, v in numbers.scenario_roic.items()))
+    if card.estimates:
+        given = card.estimates
+        margins = given.scenario_opm
+        lines.append(
+            f"  Claude 的估計（億元／比率）：有息負債 {given.interest_debt:,.0f}　現金 {given.cash:,.0f}　"
+            f"資金成本 {_pct(given.wacc)}　營業利益率 谷底 {_pct(margins.trough)}／中位 {_pct(margins.mid)}／高點 {_pct(margins.peak)}"
+        )
     if numbers.incomplete:
         lines.append("  ※ 沒有取得有息負債與現金的估計，ROIC 只用權益計算，可能偏高")
     if card.judgment:

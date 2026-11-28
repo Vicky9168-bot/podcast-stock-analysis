@@ -233,6 +233,16 @@ def test_a_ready_card_shows_numbers_estimates_and_judgment():
     assert "賺錢能力：ROIC 高於資金成本" in text and "盲點：景氣高點可能墊高 ROIC" in text
 
 
+def test_the_estimates_behind_roic_are_printed_so_they_can_be_checked():
+    payload = ready_card().model_dump()
+    payload["estimates"] = {"interest_debt": 1200.0, "cash": 18000.0, "wacc": 0.085, "scenario_opm": {"trough": 0.3, "mid": 0.4, "peak": 0.5}}
+    card = StockCard.model_validate(payload)
+    text = format_card(card)
+    assert "有息負債 1,200　現金 18,000　資金成本 8.5%" in text
+    assert "營業利益率 谷底 30.0%／中位 40.0%／高點 50.0%" in text
+    assert "Claude 的估計" not in format_card(ready_card())  # nothing to show when no estimates were made
+
+
 def test_only_estimated_figures_carry_the_estimate_mark():
     text = format_card(ready_card())
     assert "市值 565,326 億　" in text and "市值 565,326 億（估）" not in text

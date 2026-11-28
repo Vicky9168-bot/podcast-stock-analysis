@@ -34,14 +34,15 @@ def estimates(**overrides):
 
 def test_matches_skill_formulas_with_estimates():
     # Expected values were produced once by the tw-stock-roic-analysis skill's roic_block and
-    # valuation_block for this exact input, then frozen here.
+    # valuation_block for this exact input, then frozen here. The scenarios are the exception:
+    # they deliberately use the cash-netted capital (900) like roic, not the skill's 1,000.
     n = compute_card_numbers(financials(), price=120.0, estimates=estimates())
     assert n.nopat_annualized == pytest.approx(240.0)
     assert n.invested_capital == pytest.approx(900.0)
     assert n.roic == pytest.approx(0.26666666666666666)
     assert n.spread == pytest.approx(0.19166666666666665)
     assert n.wacc == 0.075
-    assert n.scenario_roic == pytest.approx({"trough": 0.096, "mid": 0.144, "peak": 0.208})
+    assert n.scenario_roic == pytest.approx({"trough": 0.048 * 2000 / 900, "mid": 0.072 * 2000 / 900, "peak": 0.104 * 2000 / 900})
     assert n.market_cap == pytest.approx(600.0)
     assert n.enterprise_value == pytest.approx(750.0)
     assert n.eps_annualized == pytest.approx(12.0)
@@ -112,6 +113,14 @@ def test_zero_or_negative_invested_capital_gives_no_roic():
     negative = compute_card_numbers(financials(equity_total=-50.0), price=120.0)
     assert negative.roic is None
     assert negative.scenario_roic == {}
+
+
+def test_scenarios_use_the_same_capital_as_roic():
+    # The company earns 150 on revenue 1,000 (15%). A scenario at that margin must equal the main ROIC.
+    n = compute_card_numbers(
+        financials(), price=120.0, estimates=estimates(scenario_opm={"trough": 0.15, "mid": 0.15, "peak": 0.15})
+    )
+    assert n.scenario_roic["mid"] == pytest.approx(n.roic)
 
 
 def test_missing_roic_is_not_listed_as_estimated():
