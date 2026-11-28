@@ -18,13 +18,16 @@
   "3661",
   "1301",
   "6505",
-  "2882"
+  "2882",
+  "2327",
+  "6969"
  ],
  "facts_to_test_against": {
   "financial_company_without_financials": "2882 is in company_basic and stock_day_all but not in income/balance (financial industry uses other datasets)",
   "amount_unit": "income/balance amounts are in thousand TWD (仟元); 億元 = value / 1e5",
   "date_format": "STOCK_DAY_ALL Date is a ROC date string, e.g. 1151127 = 2026-11-27",
   "fiscal_period": "年度 is a ROC year; income amounts are cumulative year to date through 季別",
-  "name_matching": "exact 簡稱, then 簡稱 without -KY, then a unique prefix of at least two characters"
+  "name_matching": "exact 簡稱, then 簡稱 without -KY / * / -創 suffixes, then a unique prefix of at least two characters",
+  "share_count": "use 已發行普通股數或TDR原股發行股數 from company_basic; capital/10 is wrong for companies whose par value is not 10 (e.g. 2327 par 2.5)"
  }
 }

@@ -128,5 +128,31 @@
   "ClosingPrice": "102.00",
   "Change": "-2.5000",
   "Transaction": "11298"
+ },
+ {
+  "Date": "1151127",
+  "Code": "2327",
+  "Name": "國巨*",
+  "TradeVolume": "41687147",
+  "TradeValue": "14392742915",
+  "OpeningPrice": "349.00",
+  "HighestPrice": "356.00",
+  "LowestPrice": "339.00",
+  "ClosingPrice": "344.00",
+  "Change": "4.5000",
+  "Transaction": "42168"
+ },
+ {
+  "Date": "1151127",
+  "Code": "6969",
+  "Name": "成信實業*-創",
+  "TradeVolume": "24262",
+  "TradeValue": "503114",
+  "OpeningPrice": "20.85",
+  "HighestPrice": "20.90",
+  "LowestPrice": "20.55",
+  "ClosingPrice": "20.90",
+  "Change": "0.0500",
+  "Transaction": "18"
  }
 ]
