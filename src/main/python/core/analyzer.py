@@ -5,6 +5,7 @@ from typing import Any
 import anthropic
 
 from core.config import Settings
+from core.stock_finder import build_transcript_prompt
 from core.structured_output import ClaudeRequestError, StructuredRequester
 from models.analysis_data import AnalysisResult
 from models.transcript_data import Transcript
@@ -53,7 +54,7 @@ class Analyzer:
         """Analyse one episode. Retries once with feedback if the reply fails validation."""
         if not transcript.segments:
             raise AnalyzeError("The transcript is empty")
-        return self._requester.request(SYSTEM_PROMPT, _build_prompt(transcript, info), AnalysisResult)
+        return self._requester.request(SYSTEM_PROMPT, build_transcript_prompt(transcript, info), AnalysisResult)
 
 
 def create_analyzer(settings: Settings) -> Analyzer:
@@ -61,14 +62,3 @@ def create_analyzer(settings: Settings) -> Analyzer:
     return Analyzer(client, settings.claude_model)
 
 
-def _build_prompt(transcript: Transcript, info: VideoInfo | None) -> str:
-    header = ""
-    if info:
-        lines = [f"影片標題：{info.title}", f"頻道：{info.channel}"]
-        if info.upload_date:
-            lines.append(f"日期：{info.upload_date.isoformat()}")
-        header = "\n".join(lines) + "\n\n"
-    return (
-        f"{header}以下是逐字稿（語音辨識產生，可能有錯字，尤其是公司與股票名稱）：\n"
-        f"<transcript>\n{transcript.to_text()}\n</transcript>"
-    )

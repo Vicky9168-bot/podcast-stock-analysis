@@ -1,0 +1,270 @@
+import io
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from cli.analyze import cost_of, format_card, format_cost, main
+from core.config import ConfigError, Settings
+from core.structured_output import ClaudeRequestError
+from models.analysis_data import MentionedStock
+from models.stock_card_data import StockCard
+from models.transcript_data import Transcript, TranscriptSegment
+from models.video_data import VideoInfo
+from services.youtube_service import YoutubeError
+
+URL = "https://www.youtube.com/watch?v=abc123"
+MAIN_PATH = Path(__file__).resolve().parents[2] / "main" / "python" / "cli" / "analyze.py"
+ZERO = {"input_tokens": 0, "output_tokens": 0}
+
+
+def settings(model="claude-sonnet-5-5"):
+    return Settings(anthropic_api_key="sk-ant-test", claude_model=model)
+
+
+def info():
+    return VideoInfo(video_id="abc123", title="早晨財經速解讀", channel="財經皓角", upload_date=date(2026, 11, 27), url=URL)
+
+
+def transcript():
+    segments = [TranscriptSegment(start=0, end=5, text="今天聊台積電"), TranscriptSegment(start=5, end=3725, text="外資買超")]
+    return Transcript(audio_name="a.vtt", model="youtube-captions", language="zh-TW", duration_seconds=3725, segments=segments)
+
+
+class FakeYoutube:
+    def __init__(self, fetch_error=None, captions="yes"):
+        self.fetch_error = fetch_error
+        self.captions = captions
+        self.urls = []
+
+    def fetch_info(self, url):
+        self.urls.append(url)
+        if self.fetch_error:
+            raise self.fetch_error
+        return info()
+
+    def fetch_subtitles(self, video):
+        return transcript() if self.captions == "yes" else None
+
+
+class FakeFinder:
+    def __init__(self, stocks=(), counted=15000, error=None, usage=None):
+        self.stocks = [MentionedStock(name=name) for name in stocks]
+        self.counted = counted
+        self.error = error
+        self.total_usage = usage or {"input_tokens": 16000, "output_tokens": 2000}
+        self.find_calls = 0
+        self.count_calls = 0
+
+    def count_input_tokens(self, transcript, info):
+        self.count_calls += 1
+        return self.counted
+
+    def find(self, transcript, info):
+        self.find_calls += 1
+        if self.error:
+            raise self.error
+        return self.stocks
+
+
+class FakeBuilder:
+    def __init__(self, usage=None):
+        self.total_usage = usage or {"input_tokens": 5000, "output_tokens": 6000}
+        self.received = None
+
+    def build_cards(self, mentions):
+        self.received = mentions
+        return [StockCard(mention=m, status="context_only", note="只顯示脈絡") for m in mentions]
+
+
+class Run:
+    def __init__(self, argv, youtube=None, finder=None, builder=None, load=None):
+        self.youtube = youtube or FakeYoutube()
+        self.finder = finder or FakeFinder()
+        self.builder = builder or FakeBuilder()
+        self.built = 0
+        self.out, self.err = io.StringIO(), io.StringIO()
+
+        def make_builder(_settings):
+            self.built += 1
+            return self.builder
+
+        self.code = main(
+            argv,
+            load=load or (lambda: settings()),
+            youtube_factory=lambda: self.youtube,
+            finder_factory=lambda _s: self.finder,
+            builder_factory=make_builder,
+            out=self.out,
+            err=self.err,
+        )
+
+    @property
+    def printed(self):
+        return self.out.getvalue()
+
+
+# ---------------------------------------------------------------- estimate: free by construction
+def test_estimate_counts_tokens_prints_the_cost_and_calls_nothing_paid():
+    run = Run([URL, "--estimate"], finder=FakeFinder(counted=15000))
+    assert run.code == 0
+    assert run.finder.count_calls == 1
+    assert run.finder.find_calls == 0  # the paid request is never made
+    assert run.built == 0  # no card builder, so no Claude calls and no exchange requests
+    assert "15,000 token" in run.printed
+    # 15,000 input tokens at $2/M = $0.030; output 1,500-4,000 tokens at $10/M adds $0.015-0.040
+    assert "US$0.045–0.070" in run.printed
+    assert "每檔上市股票再加約 US$0.02–0.05" in run.printed
+
+
+def test_estimate_for_a_model_without_a_price_says_so():
+    run = Run([URL, "--estimate"], load=lambda: settings("claude-some-new-model"))
+    assert run.code == 0
+    assert "不在價格表" in run.printed
+
+
+def test_estimate_still_shows_the_caption_summary():
+    run = Run([URL, "--estimate"])
+    assert "早晨財經速解讀" in run.printed
+    assert "2 句" in run.printed and "1:02:05" in run.printed  # 3725 seconds
+
+
+# ---------------------------------------------------------------- real run
+def test_run_prints_the_stocks_the_cards_and_the_real_cost():
+    run = Run([URL], finder=FakeFinder(stocks=("台積電", "國巨")))
+    assert run.code == 0
+    assert "找到 2 檔：台積電、國巨" in run.printed
+    assert "■ 台積電" in run.printed and "■ 國巨" in run.printed
+    assert [m.name for m in run.builder.received] == ["台積電", "國巨"]
+    # (16,000 + 5,000) input and (2,000 + 6,000) output tokens: $0.042 + $0.080
+    assert "輸入 21,000 + 輸出 8,000 token" in run.printed
+    assert "US$0.122" in run.printed
+    assert "抓財報並做 ROIC 卡片" in run.err.getvalue()  # progress goes to stderr
+
+
+def test_an_episode_without_stocks_says_so():
+    run = Run([URL], finder=FakeFinder(stocks=()))
+    assert run.code == 0
+    assert "（沒有）" in run.printed
+    assert "■" not in run.printed
+
+
+# ---------------------------------------------------------------- failures stop before any spending
+def test_missing_api_key_stops_before_touching_youtube():
+    def no_key():
+        raise ConfigError("ANTHROPIC_API_KEY is not set.")
+
+    run = Run([URL], load=no_key)
+    assert run.code == 1
+    assert "ANTHROPIC_API_KEY" in run.err.getvalue()
+    assert run.youtube.urls == []
+
+
+def test_a_video_without_captions_stops_without_calling_claude():
+    run = Run([URL], youtube=FakeYoutube(captions="none"), finder=FakeFinder(stocks=("台積電",)))
+    assert run.code == 1
+    assert "沒有 zh-TW 字幕" in run.err.getvalue()
+    assert run.finder.find_calls == 0 and run.finder.count_calls == 0
+
+
+def test_an_unusable_video_is_reported():
+    run = Run([URL], youtube=FakeYoutube(fetch_error=YoutubeError("Private video")))
+    assert run.code == 1
+    assert "失敗：Private video" in run.err.getvalue()
+    assert run.finder.find_calls == 0
+
+
+def test_a_claude_failure_is_reported_and_no_cards_are_built():
+    run = Run([URL], finder=FakeFinder(error=ClaudeRequestError("The reply did not match the expected format")))
+    assert run.code == 1
+    assert "失敗：" in run.err.getvalue()
+    assert run.built == 0
+
+
+def test_the_documented_command_runs_the_file_as_a_script():
+    result = subprocess.run([sys.executable, str(MAIN_PATH), "--help"], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert "--estimate" in result.stdout
+
+
+# ---------------------------------------------------------------- cost
+def test_cost_uses_the_models_price_and_unknown_models_have_none():
+    assert cost_of("claude-sonnet-5-5", {"input_tokens": 1_000_000, "output_tokens": 100_000}) == pytest.approx(3.0)
+    assert cost_of("nope", {"input_tokens": 1, "output_tokens": 1}) is None
+
+
+def test_format_cost_without_a_price_still_reports_tokens():
+    text = format_cost("nope", {"input_tokens": 10, "output_tokens": 5}, ZERO)
+    assert "輸入 10 + 輸出 5" in text and "US$" not in text
+
+
+# ---------------------------------------------------------------- one card
+def ready_card():
+    return StockCard.model_validate(
+        {
+            "mention": {"name": "台積電", "ticker": "2330", "market": "tw_listed", "sentiment": "bullish", "quote": "需求沒有到頂"},
+            "status": "ready",
+            "numbers": {
+                "price": 2180.0, "market_cap": 565326.0, "enterprise_value": 541979.0, "pe_annualized": 20.8, "pb": 8.1,
+                "nopat_annualized": 25476.0, "invested_capital": 46632.0, "roic": 0.546, "wacc": 0.075, "spread": 0.471,
+                "scenario_roic": {"trough": 0.2, "mid": 0.26, "peak": 0.318},
+                "uses_estimates": True, "estimated_fields": ["roic", "wacc", "spread"],
+            },
+            "judgment": {
+                "economics": "ROIC 高於資金成本", "duration": "需求延續", "governance": "資本配置穩健",
+                "company_type": "long_term_compounder", "company_type_note": "看再投資空間與估值",
+                "blind_spots": ["景氣高點可能墊高 ROIC"],
+            },
+        }
+    )
+
+
+def test_a_ready_card_shows_numbers_estimates_and_judgment():
+    text = format_card(ready_card())
+    assert "■ 台積電 2330（上市）　主持人：看多" in text
+    assert "「需求沒有到頂」" in text
+    assert "ROIC 54.6%（估）" in text and "資金成本 7.5%（估）" in text and "差距 +47.1%（估）" in text
+    assert "市值 565,326 億" in text and "本益比 20.8 倍" in text and "股價淨值比 8.1 倍" in text
+    assert "現金流 資料不足" in text
+    assert "情境 ROIC（估）：谷底 20.0%、中位 26.0%、高點 31.8%" in text
+    assert "公司型態：長期複利（看再投資空間與估值）" in text
+    assert "賺錢能力：ROIC 高於資金成本" in text and "盲點：景氣高點可能墊高 ROIC" in text
+
+
+def test_only_estimated_figures_carry_the_estimate_mark():
+    text = format_card(ready_card())
+    assert "市值 565,326 億　" in text and "市值 565,326 億（估）" not in text
+    assert "股價 2,180.00　" in text and "股價 2,180.00（估）" not in text
+
+
+def test_incomplete_numbers_carry_a_warning():
+    card = ready_card()
+    numbers = card.numbers.model_copy(update={"incomplete": True, "uses_estimates": False, "estimated_fields": []})
+    text = format_card(card.model_copy(update={"numbers": numbers}))
+    assert "可能偏高" in text
+    assert "（估）" not in text.split("情境")[0]
+
+
+@pytest.mark.parametrize(
+    "status, expected",
+    [
+        ("insufficient_data", "資料不足：金融業財報格式不同，尚未支援"),
+        ("needs_check", "待確認：金融業財報格式不同，尚未支援"),
+        ("unsupported", "ROIC 尚未支援：金融業財報格式不同，尚未支援"),
+        ("context_only", "只有節目脈絡：金融業財報格式不同，尚未支援"),
+    ],
+)
+def test_cards_without_numbers_show_the_status_and_the_reason(status, expected):
+    card = StockCard.model_validate({"mention": {"name": "國泰金"}, "status": status, "note": "金融業財報格式不同，尚未支援"})
+    assert expected in format_card(card)
+
+
+def test_a_partial_card_keeps_its_numbers_and_says_the_judgment_failed():
+    card = ready_card()
+    partial = card.model_copy(update={"status": "partial", "judgment": None, "note": "判斷文字產生失敗，只顯示數字"})
+    text = format_card(partial)
+    assert "ROIC 54.6%" in text
+    assert "[判斷文字產生失敗，只顯示數字]" in text
+    assert "賺錢能力" not in text

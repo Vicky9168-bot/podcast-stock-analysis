@@ -1,0 +1,212 @@
+"""Command line: a YouTube link in, ROIC cards for the stocks it discusses out.
+
+    python src/main/python/cli/analyze.py <youtube-link>
+    python src/main/python/cli/analyze.py <youtube-link> --estimate
+
+``--estimate`` fetches the captions and counts the tokens of the request, which is free, then
+prints what a real run is expected to cost. It never calls the paid parts of the API.
+"""
+
+import argparse
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import TextIO
+
+# Running this file as a script puts only cli/ on the import path; the other packages live one up.
+PYTHON_ROOT = Path(__file__).resolve().parents[1]
+if str(PYTHON_ROOT) not in sys.path:
+    sys.path.insert(0, str(PYTHON_ROOT))
+
+from core.config import ConfigError, Settings, load_settings  # noqa: E402
+from core.stock_cards import CardBuilder, create_card_builder  # noqa: E402
+from core.stock_finder import StockFinder, create_stock_finder  # noqa: E402
+from core.structured_output import ClaudeRequestError  # noqa: E402
+from models.stock_card_data import StockCard  # noqa: E402
+from models.transcript_data import format_timestamp  # noqa: E402
+from providers.twse import TwseProvider  # noqa: E402
+from services.youtube_service import YoutubeError, YoutubeService  # noqa: E402
+
+CACHE_DIR = "temp"
+
+# US$ per million tokens (input, output). From the Claude API price table cached on 2026-09-25;
+# check it before trusting a cost for money that matters.
+PRICES = {"claude-sonnet-5-5": (2.00, 10.00), "claude-opus-5-5": (4.00, 20.00), "claude-haiku-4-5": (1.00, 5.00)}
+
+# Rough output sizes, thinking included, used only by --estimate. Measured numbers replace them
+# in the cost printed after a real run.
+FINDER_OUTPUT_TOKENS = (1_500, 4_000)
+PER_STOCK_COST = (0.02, 0.05)  # one Claude judgment per listed stock, in US$
+ESTIMATE_CALL_COST = (0.01, 0.03)  # the single batched estimate for all listed stocks, in US$
+
+MARKET = {"tw_listed": "上市", "tw_otc": "上櫃", "us": "美股"}
+VIEW = {"bullish": "看多", "bearish": "看空", "neutral": "沒有明確表態"}
+COMPANY_TYPE = {"long_term_compounder": "長期複利", "cyclical_value": "價值／景氣循環", "value_trap": "價值陷阱"}
+STATUS = {
+    "pending": "計算中",
+    "context_only": "只有節目脈絡",
+    "partial": "判斷文字產生失敗，只顯示數字",
+    "insufficient_data": "資料不足",
+    "needs_check": "待確認",
+    "unsupported": "ROIC 尚未支援",
+}
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    load: Callable[..., Settings] = load_settings,
+    youtube_factory: Callable[[], YoutubeService] = YoutubeService,
+    finder_factory: Callable[[Settings], StockFinder] = create_stock_finder,
+    builder_factory: Callable[[Settings], CardBuilder] | None = None,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+) -> int:
+    out, err = out or sys.stdout, err or sys.stderr
+    parser = argparse.ArgumentParser(description="ROIC cards for the stocks a YouTube episode discusses.")
+    parser.add_argument("url", help="YouTube video link")
+    parser.add_argument("--estimate", action="store_true", help="only count tokens and print the expected cost")
+    args = parser.parse_args(argv)
+
+    try:
+        settings = load()
+    except ConfigError as exc:
+        print(f"Cannot start: {exc}", file=err)
+        return 1
+
+    youtube = youtube_factory()
+    try:
+        info = youtube.fetch_info(args.url)
+        print(f"{info.title}\n{info.channel}　{info.upload_date or ''}", file=out)
+        transcript = youtube.fetch_subtitles(info)
+        if transcript is None:
+            print(
+                "這部影片沒有 zh-TW 字幕，這個工具只用字幕當逐字稿，所以無法繼續。\n"
+                "（專案裡有本機 Whisper 轉錄，但很慢，這個指令不使用它。）",
+                file=err,
+            )
+            return 1
+        print(f"字幕：{len(transcript.segments):,} 句，{len(transcript.to_text()):,} 字，"
+              f"{format_timestamp(transcript.duration_seconds)}", file=out)
+
+        finder = finder_factory(settings)
+        if args.estimate:
+            print_estimate(settings.claude_model, finder.count_input_tokens(transcript, info), out)
+            return 0
+
+        print("找出提到的股票…", file=err)
+        mentions = finder.find(transcript, info)
+        print(f"找到 {len(mentions)} 檔：{'、'.join(m.name for m in mentions) or '（沒有）'}", file=out)
+        builder = (builder_factory or default_builder)(settings)
+        print("抓財報並做 ROIC 卡片…", file=err)
+        cards = builder.build_cards(mentions)
+    except (YoutubeError, ClaudeRequestError) as exc:
+        print(f"失敗：{exc}", file=err)
+        return 1
+
+    for card in cards:
+        print("\n" + format_card(card), file=out)
+    print("\n" + format_cost(settings.claude_model, finder.total_usage, builder.total_usage), file=out)
+    return 0
+
+
+def default_builder(settings: Settings) -> CardBuilder:
+    return create_card_builder(settings, TwseProvider(cache_dir=settings.output_dir / CACHE_DIR))
+
+
+# ---------------------------------------------------------------- cost
+def cost_of(model: str, usage: dict[str, int]) -> float | None:
+    prices = PRICES.get(model)
+    if prices is None:
+        return None
+    return usage["input_tokens"] * prices[0] / 1e6 + usage["output_tokens"] * prices[1] / 1e6
+
+
+def print_estimate(model: str, input_tokens: int, out: TextIO) -> None:
+    prices = PRICES.get(model)
+    print(f"\n模型：{model}", file=out)
+    print(f"找股票這一步的輸入：{input_tokens:,} token（官方計算，含系統提示詞，不含輸出格式的少量額外開銷）", file=out)
+    if prices is None:
+        print("這個模型不在價格表裡，無法換算費用。", file=out)
+        return
+    low_in = input_tokens * prices[0] / 1e6
+    low = low_in + FINDER_OUTPUT_TOKENS[0] * prices[1] / 1e6
+    high = low_in + FINDER_OUTPUT_TOKENS[1] * prices[1] / 1e6
+    print(f"找股票：約 US${low:.3f}–{high:.3f}（輸出以 {FINDER_OUTPUT_TOKENS[0]:,}–{FINDER_OUTPUT_TOKENS[1]:,} token 估，含思考）", file=out)
+    print(
+        f"每檔上市股票再加約 US${PER_STOCK_COST[0]:.2f}–{PER_STOCK_COST[1]:.2f}，"
+        f"另有一次批次估計約 US${ESTIMATE_CALL_COST[0]:.2f}–{ESTIMATE_CALL_COST[1]:.2f}。"
+        "上櫃與美股只顯示脈絡，不花錢。",
+        file=out,
+    )
+    print("以上是預估，實際用量會在正式執行後印出。", file=out)
+
+
+def format_cost(model: str, *usages: dict[str, int]) -> str:
+    total = {name: sum(usage[name] for usage in usages) for name in ("input_tokens", "output_tokens")}
+    cost = cost_of(model, total)
+    line = f"實際用量：輸入 {total['input_tokens']:,} + 輸出 {total['output_tokens']:,} token（不含因格式錯誤而重試的回覆）"
+    return line + (f"，約 US${cost:.3f}" if cost is not None else "")
+
+
+# ---------------------------------------------------------------- cards
+def format_card(card: StockCard) -> str:
+    mention = card.mention
+    head = f"■ {mention.name}"
+    if mention.ticker:
+        head += f" {mention.ticker}"
+    if mention.market:
+        head += f"（{MARKET[mention.market]}）"
+    head += f"　主持人：{VIEW[mention.sentiment]}"
+    lines = [head]
+    if mention.quote:
+        lines.append(f"  「{mention.quote}」")
+
+    numbers = card.numbers
+    if numbers is None:
+        lines.append(f"  {STATUS.get(card.status, card.status)}" + (f"：{card.note}" if card.note else ""))
+        return "\n".join(lines)
+
+    estimated = set(numbers.estimated_fields)
+    tag = lambda field: "（估）" if field in estimated else ""  # noqa: E731
+    lines.append(
+        f"  股價 {numbers.price:,.2f}　ROIC {_pct(numbers.roic)}{tag('roic')}　"
+        f"資金成本 {_pct(numbers.wacc)}{tag('wacc')}　差距 {_pct(numbers.spread, signed=True)}{tag('spread')}"
+    )
+    lines.append(
+        f"  市值 {numbers.market_cap:,.0f} 億　本益比 {_ratio(numbers.pe_annualized)}　股價淨值比 {_ratio(numbers.pb)}　"
+        "現金流 資料不足"
+    )
+    if numbers.scenario_roic:
+        names = {"trough": "谷底", "mid": "中位", "peak": "高點"}
+        lines.append("  情境 ROIC（估）：" + "、".join(f"{names.get(k, k)} {_pct(v)}" for k, v in numbers.scenario_roic.items()))
+    if numbers.incomplete:
+        lines.append("  ※ 沒有取得有息負債與現金的估計，ROIC 只用權益計算，可能偏高")
+    if card.judgment:
+        judgment = card.judgment
+        lines += [
+            f"  公司型態：{COMPANY_TYPE[judgment.company_type]}（{judgment.company_type_note}）",
+            f"  賺錢能力：{judgment.economics}",
+            f"  能撐多久：{judgment.duration}",
+            f"  價值流向：{judgment.governance}",
+        ]
+        lines += [f"  盲點：{spot}" for spot in judgment.blind_spots]
+    if card.status != "ready":
+        lines.append(f"  [{STATUS.get(card.status, card.status)}]")
+    if card.note:
+        lines.append(f"  註：{card.note}")
+    return "\n".join(lines)
+
+
+def _pct(value: float | None, signed: bool = False) -> str:
+    if value is None:
+        return "—"
+    return f"{value * 100:+.1f}%" if signed else f"{value * 100:.1f}%"
+
+
+def _ratio(value: float | None) -> str:
+    return "—" if value is None else f"{value:.1f} 倍"
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

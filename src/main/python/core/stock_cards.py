@@ -78,6 +78,12 @@ class CardBuilder:
         self._estimate_requester = estimate_requester
         self._judgment_requester = judgment_requester
 
+    @property
+    def total_usage(self) -> dict[str, int]:
+        """Tokens used so far by both kinds of Claude call, for reporting what a run cost."""
+        estimate, judgment = self._estimate_requester.total_usage, self._judgment_requester.total_usage
+        return {name: estimate[name] + judgment[name] for name in estimate}
+
     def build_cards(
         self, mentions: list[MentionedStock], on_update: CardUpdate | None = None
     ) -> list[StockCard]:

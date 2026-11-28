@@ -150,6 +150,16 @@ def test_cards_come_back_in_the_order_of_the_mentions():
     assert [card.status for card in built] == ["ready", "unsupported", "ready"]
 
 
+def test_total_usage_covers_the_estimate_and_every_judgment_call():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330", "2327"))], [reply(judgment()), reply(judgment())])
+    builder = make_builder(provider, claude)
+    assert builder.total_usage == {"input_tokens": 0, "output_tokens": 0}
+    builder.build_cards([mention("台積電"), mention("國巨")])
+    # each fake reply reports 10 input and 5 output tokens: one estimate plus two judgments
+    assert builder.total_usage == {"input_tokens": 30, "output_tokens": 15}
+
+
 def test_no_mentions_means_no_calls():
     provider, exchange = make_provider()
     claude = FakeClaude()

@@ -38,6 +38,12 @@ class MentionedStock(_Base):
     quote: str | None = Field(default=None, max_length=200)
 
 
+class StockMentions(_Base):
+    """Claude's reply when it is only asked which companies an episode discusses."""
+
+    stocks: list[MentionedStock] = Field(default_factory=list, max_length=40)
+
+
 class AnalysisResult(_Base):
     headline: str = Field(min_length=1, max_length=40)
     summary: list[str] = Field(min_length=3, max_length=6)

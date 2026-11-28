@@ -72,6 +72,22 @@ def test_usage_is_kept_from_the_last_successful_request():
     assert requester.last_usage == {"input_tokens": 100, "output_tokens": 20}
 
 
+def test_total_usage_adds_up_every_reply_received():
+    requester, _ = make(reply(Answer(value=1)), reply(Answer(value=2)))
+    assert requester.total_usage == {"input_tokens": 0, "output_tokens": 0}
+    requester.request("s", "u", Answer)
+    requester.request("s", "u", Answer)
+    assert requester.total_usage == {"input_tokens": 200, "output_tokens": 40}
+    assert requester.last_usage == {"input_tokens": 100, "output_tokens": 20}  # only the latest
+
+
+def test_a_reply_that_failed_validation_adds_nothing_to_the_total():
+    # The SDK raises before it exposes that reply's usage, so only the good reply is counted.
+    requester, _ = make(bad_reply(), reply(Answer(value=2)))
+    requester.request("s", "u", Answer)
+    assert requester.total_usage == {"input_tokens": 100, "output_tokens": 20}
+
+
 def test_one_retry_with_the_problems_fed_back():
     requester, client = make(bad_reply(), reply(Answer(value=2)))
     assert requester.request("s", "第一次", Answer).value == 2

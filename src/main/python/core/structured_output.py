@@ -34,6 +34,9 @@ class StructuredRequester:
         self._effort = effort
         self._error_cls = error_cls
         self.last_usage: dict[str, int] = {}
+        # Tokens of every reply received, for reporting what a run cost. A reply that failed
+        # validation and was retried is not included: the SDK raises before exposing its usage.
+        self.total_usage: dict[str, int] = {"input_tokens": 0, "output_tokens": 0}
 
     def request(self, system: str, prompt: str, output_format: type[T]) -> T:
         """Ask for ``output_format``. Retries once with feedback if the reply fails validation."""
@@ -52,6 +55,8 @@ class StructuredRequester:
                         "input_tokens": message.usage.input_tokens,
                         "output_tokens": message.usage.output_tokens,
                     }
+                    for name, tokens in self.last_usage.items():
+                        self.total_usage[name] += tokens
                     return message.parsed_output
                 problem = "回覆裡沒有可解析的內容"
             feedback = f"\n\n上一次的輸出未通過格式檢查，請修正後重新輸出完整結果：\n{problem}"
