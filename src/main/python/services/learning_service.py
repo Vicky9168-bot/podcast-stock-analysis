@@ -72,6 +72,14 @@ class LearningService:
             "slides": self._slides,
         }
 
+    @property
+    def storage(self) -> Storage:
+        return self._storage
+
+    @property
+    def output_dir(self) -> Path:
+        return self._output_dir
+
     # ------------------------------------------------------------------ starting work
     def submit(self, url: str, channel_mode: ChannelMode | None = None) -> int:
         """Start a job for a video and return its id. Raises right away if the video is unusable.

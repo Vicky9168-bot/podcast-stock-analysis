@@ -168,6 +168,11 @@ def rig(tmp_path):
     return Rig(tmp_path)
 
 
+def test_storage_and_output_dir_are_exposed_for_the_api(rig):
+    assert rig.service.storage is rig.storage
+    assert rig.service.output_dir == rig.output_dir
+
+
 # ---------------------------------------------------------------- the full run
 def test_stock_channel_runs_every_step_and_records_outputs(rig):
     job_id = rig.service.submit(URL)
