@@ -14,6 +14,7 @@ CardStatus = Literal[
     "context_only",  # only the host's remarks are shown, no numbers are attempted
     "pending",  # numbers and judgment are still being produced
     "ready",
+    "partial",  # numbers are ready but Claude's written judgment failed
     "insufficient_data",  # the data source failed or has no filing for this company
     "needs_check",  # the ticker does not match the company name
     "unsupported",  # market without a data source yet (OTC, US)
@@ -40,6 +41,17 @@ class Estimates(_Base):
     cash: float = Field(ge=0)
     wacc: float = Field(gt=0, lt=1)
     scenario_opm: ScenarioMargins
+
+
+class CompanyEstimate(_Base):
+    code: str = Field(min_length=1, max_length=12)
+    estimates: Estimates
+
+
+class EstimateBatch(_Base):
+    """Claude's reply when it estimates the missing fields for every company of an episode at once."""
+
+    items: list[CompanyEstimate] = Field(min_length=1, max_length=50)
 
 
 class CardNumbers(_Base):

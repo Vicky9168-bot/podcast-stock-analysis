@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from models.stock_card_data import CardNumbers, Estimates, Judgment, StockCard
+from models.stock_card_data import CardNumbers, EstimateBatch, Estimates, Judgment, StockCard
 
 
 def numbers_payload(**overrides):
@@ -137,6 +137,34 @@ def test_complete_ready_card_parses():
     )
     assert card.status == "ready"
     assert card.numbers.estimated_fields == ["roic"]
+
+
+def test_partial_card_keeps_numbers_without_a_judgment():
+    card = StockCard.model_validate(
+        {
+            "mention": {"name": "台積電"},
+            "status": "partial",
+            "numbers": numbers_payload(),
+            "note": "判斷文字產生失敗，只顯示數字",
+        }
+    )
+    assert card.status == "partial"
+    assert card.numbers is not None
+    assert card.judgment is None
+
+
+def test_estimate_batch_parses_one_item_per_company():
+    batch = EstimateBatch.model_validate(
+        {"items": [{"code": "2330", "estimates": estimates_payload()}, {"code": "2317", "estimates": estimates_payload()}]}
+    )
+    assert [item.code for item in batch.items] == ["2330", "2317"]
+
+
+def test_estimate_batch_rejects_empty_and_invalid_items():
+    with pytest.raises(ValidationError):
+        EstimateBatch.model_validate({"items": []})
+    with pytest.raises(ValidationError):
+        EstimateBatch.model_validate({"items": [{"code": "2330", "estimates": estimates_payload(wacc=0)}]})
 
 
 @pytest.mark.parametrize("status", ["insufficient_data", "needs_check", "unsupported", "pending"])

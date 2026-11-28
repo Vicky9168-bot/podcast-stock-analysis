@@ -1,0 +1,318 @@
+from types import SimpleNamespace
+
+import pytest
+from twse_fakes import basic_row, load_rows, make_provider
+
+import core.stock_cards as cards_module
+from core.config import Settings
+from core.roic import compute_card_numbers
+from core.stock_cards import (
+    NOTE_EXCHANGE_DOWN,
+    NOTE_JUDGMENT_FAILED,
+    NOTE_NO_ESTIMATES,
+    NOTE_UNSUPPORTED,
+    CardBuilder,
+    CardError,
+    create_card_builder,
+)
+from core.structured_output import StructuredRequester
+from models.analysis_data import MentionedStock
+from models.stock_card_data import CompanyEstimate, EstimateBatch, Estimates, Judgment
+from providers.twse import REASON_FINANCIAL, TwseProvider
+
+
+def estimates(**overrides):
+    payload = {
+        "interest_debt": 4000.0,
+        "cash": 1000.0,
+        "wacc": 0.075,
+        "scenario_opm": {"trough": 0.4, "mid": 0.5, "peak": 0.6},
+    }
+    payload.update(overrides)
+    return Estimates.model_validate(payload)
+
+
+def judgment(**overrides):
+    payload = {
+        "economics": "ROIC 高於資金成本",
+        "duration": "先進製程需求延續",
+        "governance": "資本配置穩健",
+        "company_type": "long_term_compounder",
+        "company_type_note": "看再投資空間與估值",
+    }
+    payload.update(overrides)
+    return Judgment.model_validate(payload)
+
+
+def batch_for(*codes):
+    return EstimateBatch(items=[CompanyEstimate(code=code, estimates=estimates()) for code in codes])
+
+
+def reply(parsed):
+    usage = SimpleNamespace(input_tokens=10, output_tokens=5)
+    return SimpleNamespace(parsed_output=parsed, stop_reason="end_turn", stop_details=None, usage=usage)
+
+
+def bad_replies():
+    """Two replies with nothing parsed: the requester retries once, then gives up."""
+    return [reply(None), reply(None)]
+
+
+class FakeClaude:
+    """Answers by output format; each format has its own queue of replies or exceptions."""
+
+    def __init__(self, estimate_outcomes=(), judgment_outcomes=()):
+        self.queues = {EstimateBatch: list(estimate_outcomes), Judgment: list(judgment_outcomes)}
+        self.calls = []
+        self.messages = SimpleNamespace(parse=self._parse)
+
+    def _parse(self, **kwargs):
+        self.calls.append(kwargs)
+        outcome = self.queues[kwargs["output_format"]].pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    def calls_for(self, output_format):
+        return [call for call in self.calls if call["output_format"] is output_format]
+
+
+def make_builder(provider, claude):
+    estimate = StructuredRequester(claude, "m", 100, "low", error_cls=CardError)
+    judge = StructuredRequester(claude, "m", 100, "low", error_cls=CardError)
+    return CardBuilder(provider, estimate, judge)
+
+
+def mention(name, **kwargs):
+    return MentionedStock(name=name, **kwargs)
+
+
+# ---------------------------------------------------------------- happy path
+def test_listed_stocks_become_ready_cards_with_numbers_and_judgment():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330", "2327"))], [reply(judgment()), reply(judgment())])
+    built = make_builder(provider, claude).build_cards(
+        [mention("台積電", ticker="2330", market="tw_listed", sentiment="bullish"), mention("國巨")]
+    )
+    assert [card.status for card in built] == ["ready", "ready"]
+    first = built[0]
+    assert first.mention.ticker == "2330"
+    assert first.estimates == estimates()
+    assert first.judgment == judgment()
+    expected = compute_card_numbers(provider.get_company("2330").financials, 2180.0, estimates())
+    assert first.numbers == expected
+    assert first.numbers.uses_estimates is True
+
+
+def test_matched_name_fills_in_the_ticker_and_market():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("3711"))], [reply(judgment())])
+    card = make_builder(provider, claude).build_cards([mention("日月光")])[0]
+    assert card.mention.name == "日月光"
+    assert card.mention.ticker == "3711"
+    assert card.mention.market == "tw_listed"
+
+
+def test_one_estimate_call_covers_every_company_and_one_judgment_call_each():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330", "2327", "2317"))], [reply(judgment())] * 3)
+    make_builder(provider, claude).build_cards([mention("台積電"), mention("國巨"), mention("鴻海")])
+    estimate_calls = claude.calls_for(EstimateBatch)
+    assert len(estimate_calls) == 1
+    prompt = estimate_calls[0]["messages"][0]["content"]
+    assert all(code in prompt for code in ("2330", "2327", "2317"))
+    assert "38,987 億" in prompt  # the filing figures the estimates are based on
+    assert len(claude.calls_for(Judgment)) == 3
+
+
+def test_judgment_prompt_carries_the_numbers_the_hosts_view_and_the_estimate_labels():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    make_builder(provider, claude).build_cards(
+        [mention("台積電", sentiment="bullish", quote="需求還沒有看到頂")]
+    )
+    prompt = claude.calls_for(Judgment)[0]["messages"][0]["content"]
+    numbers = compute_card_numbers(provider.get_company("2330").financials, 2180.0, estimates())
+    assert f"ROIC {numbers.roic:.1%}" in prompt
+    assert "看多" in prompt
+    assert "需求還沒有看到頂" in prompt
+    assert "用到估計值" in prompt
+    assert "roic" in prompt  # the field names that are estimated
+
+
+def test_cards_come_back_in_the_order_of_the_mentions():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330", "2327"))], [reply(judgment()), reply(judgment())])
+    built = make_builder(provider, claude).build_cards(
+        [mention("國巨"), mention("輝達", market="us"), mention("台積電")]
+    )
+    assert [card.mention.name for card in built] == ["國巨", "輝達", "台積電"]
+    assert [card.status for card in built] == ["ready", "unsupported", "ready"]
+
+
+def test_no_mentions_means_no_calls():
+    provider, exchange = make_provider()
+    claude = FakeClaude()
+    assert make_builder(provider, claude).build_cards([]) == []
+    assert claude.calls == []
+    assert exchange.calls == []
+
+
+# ---------------------------------------------------------------- cards that never reach Claude
+@pytest.mark.parametrize("market", ["us", "tw_otc"])
+def test_unsupported_markets_show_context_only_and_touch_nothing(market):
+    provider, exchange = make_provider()
+    claude = FakeClaude()
+    card = make_builder(provider, claude).build_cards([mention("NVIDIA", market=market)])[0]
+    assert card.status == "unsupported"
+    assert card.note == NOTE_UNSUPPORTED[market]
+    assert card.numbers is None
+    assert claude.calls == []
+    assert exchange.calls == []
+
+
+def test_financial_company_is_insufficient_data_with_the_reason():
+    provider, _ = make_provider()
+    claude = FakeClaude()
+    card = make_builder(provider, claude).build_cards([mention("國泰金")])[0]
+    assert card.status == "insufficient_data"
+    assert card.note == REASON_FINANCIAL
+    assert claude.calls == []
+
+
+def test_ticker_that_disagrees_with_the_name_needs_a_check():
+    provider, _ = make_provider()
+    claude = FakeClaude()
+    card = make_builder(provider, claude).build_cards([mention("台積電", ticker="2317")])[0]
+    assert card.status == "needs_check"
+    assert "2317" in card.note
+    assert claude.calls == []
+
+
+def test_unknown_name_is_context_only_unless_the_market_says_it_is_listed():
+    provider, _ = make_provider()
+    claude = FakeClaude()
+    builder = make_builder(provider, claude)
+    unknown, claimed = builder.build_cards([mention("信驊"), mention("信驊", market="tw_listed")])
+    assert unknown.status == "context_only"
+    assert "只顯示節目脈絡" in unknown.note
+    assert claimed.status == "needs_check"
+    assert claude.calls == []
+
+
+def test_missing_price_is_insufficient_data():
+    prices = [row for row in load_rows("prices") if row["Code"] != "2330"]
+    provider, _ = make_provider({"prices": prices})
+    claude = FakeClaude()
+    card = make_builder(provider, claude).build_cards([mention("台積電")])[0]
+    assert card.status == "insufficient_data"
+    assert "收盤價" in card.note
+
+
+def test_unreachable_exchange_is_tried_once_not_once_per_stock():
+    calls = []
+
+    def always_down(url):
+        calls.append(url)
+        raise OSError("network is down")
+
+    provider = TwseProvider(fetcher=always_down, sleep=lambda seconds: None, attempts=2)
+    claude = FakeClaude()
+    built = make_builder(provider, claude).build_cards(
+        [mention("台積電"), mention("鴻海"), mention("國巨"), mention("NVIDIA", market="us")]
+    )
+    assert [card.status for card in built] == ["insufficient_data"] * 3 + ["unsupported"]
+    assert built[0].note == NOTE_EXCHANGE_DOWN
+    assert len(calls) == 2  # two attempts on the first dataset, then no more requests
+    assert claude.calls == []
+
+
+def test_only_companies_with_data_are_sent_for_estimation():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    built = make_builder(provider, claude).build_cards([mention("國泰金"), mention("台積電")])
+    prompt = claude.calls_for(EstimateBatch)[0]["messages"][0]["content"]
+    assert "2330" in prompt
+    assert "2882" not in prompt
+    assert [card.status for card in built] == ["insufficient_data", "ready"]
+
+
+# ---------------------------------------------------------------- Claude failures
+def test_failed_estimates_still_give_incomplete_numbers_and_a_judgment():
+    provider, _ = make_provider()
+    claude = FakeClaude(bad_replies(), [reply(judgment())])
+    card = make_builder(provider, claude).build_cards([mention("台積電")])[0]
+    assert card.status == "ready"
+    assert card.estimates is None
+    assert card.numbers.incomplete is True
+    assert card.numbers.uses_estimates is False
+    assert NOTE_NO_ESTIMATES in card.note
+    prompt = claude.calls_for(Judgment)[0]["messages"][0]["content"]
+    assert "沒有有息負債與現金的估計" in prompt
+
+
+def test_company_missing_from_the_batch_is_computed_without_estimates():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment()), reply(judgment())])
+    first, second = make_builder(provider, claude).build_cards([mention("台積電"), mention("國巨")])
+    assert first.estimates is not None and first.numbers.incomplete is False
+    assert second.estimates is None and second.numbers.incomplete is True
+    assert NOTE_NO_ESTIMATES in second.note
+
+
+def test_unknown_and_repeated_codes_in_the_batch_are_ignored():
+    provider, _ = make_provider()
+    repeated = EstimateBatch(
+        items=[
+            CompanyEstimate(code="9999", estimates=estimates()),
+            CompanyEstimate(code="2330", estimates=estimates(wacc=0.07)),
+            CompanyEstimate(code="2330", estimates=estimates(wacc=0.12)),
+        ]
+    )
+    claude = FakeClaude([reply(repeated)], [reply(judgment())])
+    card = make_builder(provider, claude).build_cards([mention("台積電")])[0]
+    assert card.estimates.wacc == 0.07  # the first answer for a code wins
+
+
+def test_failed_judgment_leaves_a_partial_card_and_the_others_continue():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330", "2327"))], [*bad_replies(), reply(judgment())])
+    first, second = make_builder(provider, claude).build_cards([mention("台積電"), mention("國巨")])
+    assert first.status == "partial"
+    assert first.numbers is not None
+    assert first.judgment is None
+    assert NOTE_JUDGMENT_FAILED in first.note
+    assert second.status == "ready"
+
+
+# ---------------------------------------------------------------- progressive updates
+def test_updates_arrive_context_first_then_numbers_then_judgment():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    seen = []
+    make_builder(provider, claude).build_cards(
+        [mention("台積電"), mention("NVIDIA", market="us")],
+        on_update=lambda index, card: seen.append((index, card.status, card.numbers is not None, card.judgment is not None)),
+    )
+    assert seen == [
+        (0, "pending", False, False),  # the host's remarks are shown first
+        (1, "unsupported", False, False),
+        (0, "pending", True, False),  # numbers filled in
+        (0, "ready", True, True),  # then the judgment
+    ]
+
+
+# ---------------------------------------------------------------- factory
+def test_create_card_builder_uses_settings(monkeypatch):
+    captured = {}
+
+    def fake_anthropic(**kwargs):
+        captured.update(kwargs)
+        return FakeClaude()
+
+    monkeypatch.setattr(cards_module.anthropic, "Anthropic", fake_anthropic)
+    settings = Settings(anthropic_api_key="sk-ant-test", claude_model="claude-sonnet-5-5")
+    provider, _ = make_provider()
+    builder = create_card_builder(settings, provider)
+    assert captured == {"api_key": "sk-ant-test"}
+    assert isinstance(builder, CardBuilder)
