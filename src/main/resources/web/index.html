@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>財經 Podcast 分析</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="history" aria-label="歷史集數">
+      <h1 class="brand">財經 Podcast 分析</h1>
+      <div class="filter" id="history-filter" role="group" aria-label="依頻道篩選"></div>
+      <ul class="history-list" id="history-list"></ul>
+    </aside>
+
+    <main class="main">
+      <form class="submit" id="submit-form" novalidate>
+        <label class="visually-hidden" for="url-input">YouTube 影片連結</label>
+        <input class="submit-url" id="url-input" type="url" inputmode="url" autocomplete="off"
+               placeholder="貼上 YouTube 影片連結">
+        <label class="visually-hidden" for="mode-select">整理方式</label>
+        <select class="submit-mode" id="mode-select">
+          <option value="">自動判斷頻道</option>
+          <option value="summary_only">只整理重點</option>
+          <option value="stock_analysis">整理重點並分析個股</option>
+        </select>
+        <button class="primary" id="submit-button" type="submit">開始分析</button>
+      </form>
+      <p class="form-message" id="form-message" role="alert"></p>
+
+      <section class="progress" id="progress" aria-label="處理進度" aria-live="polite" hidden></section>
+
+      <div id="episode" hidden>
+        <header class="episode-head" id="episode-head"></header>
+        <div class="tabs" id="tabs" role="tablist" aria-label="內容"></div>
+        <div class="panel" id="panel" role="tabpanel"></div>
+      </div>
+
+      <p class="empty" id="empty">還沒有選擇集數。貼上連結開始第一集，或從左邊挑一集來看。</p>
+    </main>
+  </div>
+  <script src="app.js" defer></script>
+</body>
+</html>

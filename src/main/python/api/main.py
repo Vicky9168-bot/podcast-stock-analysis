@@ -17,16 +17,18 @@ if str(PYTHON_ROOT) not in sys.path:
 
 import uvicorn  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from api.routes import create_router  # noqa: E402
 from core.config import ConfigError, Settings, load_settings  # noqa: E402
 from services.learning_service import LearningService, create_learning_service  # noqa: E402
 
+WEB_DIR = PYTHON_ROOT.parent / "resources" / "web"
 DEFAULT_HOST = "127.0.0.1"  # this site is only for the local machine
 DEFAULT_PORT = 8000
 
 
-def create_app(service: LearningService) -> FastAPI:
+def create_app(service: LearningService, web_dir: Path | None = WEB_DIR) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         yield
@@ -34,6 +36,9 @@ def create_app(service: LearningService) -> FastAPI:
 
     app = FastAPI(title="財經 Podcast 分析", lifespan=lifespan)
     app.include_router(create_router(service))
+    if web_dir is not None and web_dir.is_dir():
+        # Mounted last so the /api routes above take priority.
+        app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
     return app
 
 
