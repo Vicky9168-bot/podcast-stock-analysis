@@ -20,8 +20,17 @@ MAIN_PATH = Path(__file__).resolve().parents[2] / "main" / "python" / "cli" / "a
 ZERO = {"input_tokens": 0, "output_tokens": 0}
 
 
+OUTPUT = {}  # the temporary output folder of the running test; keeps tests away from the real output/
+
+
+@pytest.fixture(autouse=True)
+def temp_output(tmp_path):
+    OUTPUT["dir"] = tmp_path
+    return tmp_path
+
+
 def settings(model="claude-sonnet-5-5"):
-    return Settings(anthropic_api_key="sk-ant-test", claude_model=model)
+    return Settings(anthropic_api_key="sk-ant-test", claude_model=model, output_dir=OUTPUT["dir"])
 
 
 def info():
@@ -142,6 +151,76 @@ def test_run_prints_the_stocks_the_cards_and_the_real_cost():
     assert "輸入 21,000 + 輸出 8,000 token" in run.printed
     assert "US$0.122" in run.printed
     assert "抓財報並做 ROIC 卡片" in run.err.getvalue()  # progress goes to stderr
+
+
+# ---------------------------------------------------------------- saved results
+def test_a_finished_run_is_saved_under_the_video_id(temp_output):
+    run = Run([URL], finder=FakeFinder(stocks=("台積電",)))
+    saved = temp_output / "results" / "abc123.json"
+    assert saved.exists()
+    assert str(saved) in run.printed
+    assert "--refresh" in run.printed
+
+
+def test_running_the_same_video_again_reads_the_file_and_spends_nothing():
+    Run([URL], finder=FakeFinder(stocks=("台積電", "國巨")))
+    second = Run([URL], finder=FakeFinder(stocks=("別的",)))
+    assert second.code == 0
+    assert second.finder.find_calls == 0 and second.finder.count_calls == 0
+    assert second.built == 0
+    assert "這次沒有花費" in second.printed
+    assert "找到 2 檔：台積電、國巨" in second.printed and "■ 國巨" in second.printed
+    assert "當時的實際用量：輸入 21,000 + 輸出 8,000 token" in second.printed and "US$0.122" in second.printed
+    assert "字幕：2 句" in second.printed  # the caption summary is kept too
+
+
+def test_refresh_ignores_the_saved_file_and_runs_again():
+    Run([URL], finder=FakeFinder(stocks=("台積電",)))
+    again = Run([URL, "--refresh"], finder=FakeFinder(stocks=("國巨",)))
+    assert again.finder.find_calls == 1
+    assert "找到 1 檔：國巨" in again.printed
+    third = Run([URL])  # and the new result replaced the old one
+    assert "找到 1 檔：國巨" in third.printed
+
+
+def test_estimate_never_reads_or_writes_the_saved_file(temp_output):
+    Run([URL], finder=FakeFinder(stocks=("台積電",)))
+    run = Run([URL, "--estimate"])
+    assert run.finder.count_calls == 1  # still counts, instead of showing the saved result
+    assert "這次沒有花費" not in run.printed
+
+
+def test_a_failed_run_saves_nothing(temp_output):
+    Run([URL], finder=FakeFinder(error=ClaudeRequestError("boom")))
+    assert not (temp_output / "results").exists()
+
+
+def test_an_unreadable_saved_file_is_reported_and_the_run_is_redone(temp_output):
+    (temp_output / "results").mkdir()
+    (temp_output / "results" / "abc123.json").write_text("{not json", encoding="utf-8")
+    run = Run([URL], finder=FakeFinder(stocks=("台積電",)))
+    assert run.code == 0
+    assert "讀不了，重新計算" in run.err.getvalue()
+    assert run.finder.find_calls == 1
+
+
+def test_saved_cards_keep_their_numbers_and_estimates(temp_output):
+    payload = ready_card().model_dump()
+    payload["estimates"] = {"interest_debt": 1.0, "cash": 2.0, "wacc": 0.08, "scenario_opm": {"trough": 0.1, "mid": 0.2, "peak": 0.3}}
+    card = StockCard.model_validate(payload)
+    builder = FakeBuilder()
+    builder.build_cards = lambda mentions: [card]
+    Run([URL], finder=FakeFinder(stocks=("台積電",)), builder=builder)
+    second = Run([URL])
+    assert format_card(card) in second.printed
+
+
+def test_an_unwritable_results_folder_only_warns(temp_output):
+    (temp_output / "results").write_text("a file where the folder should be", encoding="utf-8")
+    run = Run([URL], finder=FakeFinder(stocks=("台積電",)))
+    assert run.code == 0
+    assert "■ 台積電" in run.printed
+    assert "沒能存檔" in run.err.getvalue()
 
 
 def test_an_episode_without_stocks_says_so():

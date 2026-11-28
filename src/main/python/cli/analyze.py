@@ -2,13 +2,19 @@
 
     python src/main/python/cli/analyze.py <youtube-link>
     python src/main/python/cli/analyze.py <youtube-link> --estimate
+    python src/main/python/cli/analyze.py <youtube-link> --refresh
+
+A finished run is saved under output/results/<video id>.json. Running the same video again reads
+that file and spends nothing; ``--refresh`` ignores it and pays for a new run.
 
 ``--estimate`` fetches the captions and counts the tokens of the request, which is free, then
 prints what a real run is expected to cost. It never calls the paid parts of the API.
 """
 
 import argparse
+import json
 import sys
+from datetime import datetime
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TextIO
@@ -28,6 +34,7 @@ from providers.twse import TwseProvider  # noqa: E402
 from services.youtube_service import YoutubeError, YoutubeService  # noqa: E402
 
 CACHE_DIR = "temp"
+RESULTS_DIR = "results"
 
 # US$ per million tokens (input, output). From the Claude API price table cached on 2026-09-25;
 # check it before trusting a cost for money that matters.
@@ -66,6 +73,7 @@ def main(
     parser = argparse.ArgumentParser(description="ROIC cards for the stocks a YouTube episode discusses.")
     parser.add_argument("url", help="YouTube video link")
     parser.add_argument("--estimate", action="store_true", help="only count tokens and print the expected cost")
+    parser.add_argument("--refresh", action="store_true", help="ignore the saved result and run (and pay) again")
     args = parser.parse_args(argv)
 
     try:
@@ -78,6 +86,12 @@ def main(
     try:
         info = youtube.fetch_info(args.url)
         print(f"{info.title}\n{info.channel}　{info.upload_date or ''}", file=out)
+        results_dir = settings.output_dir / RESULTS_DIR
+        if not args.estimate and not args.refresh:
+            saved = load_result(results_dir, info.video_id, err)
+            if saved:
+                print_saved(saved, out)
+                return 0
         transcript = youtube.fetch_subtitles(info)
         if transcript is None:
             print(
@@ -86,8 +100,11 @@ def main(
                 file=err,
             )
             return 1
-        print(f"字幕：{len(transcript.segments):,} 句，{len(transcript.to_text()):,} 字，"
-              f"{format_timestamp(transcript.duration_seconds)}", file=out)
+        caption_line = (
+            f"字幕：{len(transcript.segments):,} 句，{len(transcript.to_text()):,} 字，"
+            f"{format_timestamp(transcript.duration_seconds)}"
+        )
+        print(caption_line, file=out)
 
         finder = finder_factory(settings)
         if args.estimate:
@@ -106,8 +123,64 @@ def main(
 
     for card in cards:
         print("\n" + format_card(card), file=out)
-    print("\n" + format_cost(settings.claude_model, finder.total_usage, builder.total_usage), file=out)
+    usage = {
+        name: finder.total_usage[name] + builder.total_usage[name] for name in ("input_tokens", "output_tokens")
+    }
+    print("\n" + format_cost(settings.claude_model, usage), file=out)
+    path = save_result(results_dir, info.video_id, settings.claude_model, caption_line, usage, cards, err)
+    if path:
+        print(f"已存檔：{path}（同一部影片再跑會直接讀檔；要重算請加 --refresh）", file=out)
     return 0
+
+
+# ---------------------------------------------------------------- saved results
+def save_result(
+    results_dir: Path, video_id: str, model: str, caption_line: str, usage: dict[str, int],
+    cards: list[StockCard], err: TextIO,
+) -> Path | None:
+    """Write the finished run to disk. A failed write only warns: the cards were already printed."""
+    payload = {
+        "video_id": video_id,
+        "model": model,
+        "saved_at": datetime.now().isoformat(timespec="seconds"),
+        "caption_line": caption_line,
+        "usage": usage,
+        "cards": [card.model_dump(mode="json") for card in cards],
+    }
+    path = results_dir / f"{video_id}.json"
+    try:
+        results_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError as exc:
+        print(f"（結果沒能存檔：{exc}）", file=err)
+        return None
+    return path
+
+
+def load_result(results_dir: Path, video_id: str, err: TextIO) -> dict | None:
+    """The saved run for this video, or None when there is none or the file cannot be used."""
+    path = results_dir / f"{video_id}.json"
+    if not path.exists():
+        return None
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        saved["cards"] = [StockCard.model_validate(card) for card in saved["cards"]]
+        saved["usage"] = {name: int(saved["usage"][name]) for name in ("input_tokens", "output_tokens")}
+        saved["model"], saved["caption_line"], saved["saved_at"]  # noqa: B018 - required keys
+    except (OSError, ValueError, KeyError, TypeError) as exc:  # ValueError covers bad JSON and bad cards
+        print(f"（存檔 {path.name} 讀不了，重新計算：{exc}）", file=err)
+        return None
+    return saved
+
+
+def print_saved(saved: dict, out: TextIO) -> None:
+    cards: list[StockCard] = saved["cards"]
+    print(saved["caption_line"], file=out)
+    print(f"讀取已存結果（{saved['saved_at']}，模型 {saved['model']}），這次沒有花費。", file=out)
+    print(f"找到 {len(cards)} 檔：{'、'.join(c.mention.name for c in cards) or '（沒有）'}", file=out)
+    for card in cards:
+        print("\n" + format_card(card), file=out)
+    print("\n當時的" + format_cost(saved["model"], saved["usage"]), file=out)
 
 
 def default_builder(settings: Settings) -> CardBuilder:
