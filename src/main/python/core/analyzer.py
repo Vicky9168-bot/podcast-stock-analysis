@@ -3,17 +3,15 @@
 from typing import Any
 
 import anthropic
-from pydantic import ValidationError
 
 from core.config import Settings
+from core.structured_output import ClaudeRequestError, StructuredRequester
 from models.analysis_data import AnalysisResult
 from models.transcript_data import Transcript
 from models.video_data import VideoInfo
 
 MAX_TOKENS = 16000
 EFFORT = "medium"  # summarising a transcript does not need the deepest reasoning
-MAX_ATTEMPTS = 2  # one try plus one retry when the reply fails validation
-MAX_FEEDBACK_LINES = 10
 
 SYSTEM_PROMPT = """你是台灣財經 podcast 的重點整理助手，要把逐字稿整理成結構化的分析。
 
@@ -32,7 +30,7 @@ SYSTEM_PROMPT = """你是台灣財經 podcast 的重點整理助手，要把逐�
 - quote 要是逐字稿的原文片段，沒有合適的片段就填 null。"""
 
 
-class AnalyzeError(Exception):
+class AnalyzeError(ClaudeRequestError):
     """Raised when a transcript cannot be turned into a valid analysis."""
 
 
@@ -44,55 +42,18 @@ class Analyzer:
         max_tokens: int = MAX_TOKENS,
         effort: str = EFFORT,
     ):
-        self._client = client
         self._model = model
-        self._max_tokens = max_tokens
-        self._effort = effort
-        self.last_usage: dict[str, int] = {}
+        self._requester = StructuredRequester(client, model, max_tokens, effort, error_cls=AnalyzeError)
+
+    @property
+    def last_usage(self) -> dict[str, int]:
+        return self._requester.last_usage
 
     def analyze(self, transcript: Transcript, info: VideoInfo | None = None) -> AnalysisResult:
         """Analyse one episode. Retries once with feedback if the reply fails validation."""
         if not transcript.segments:
             raise AnalyzeError("The transcript is empty")
-
-        prompt = _build_prompt(transcript, info)
-        feedback = ""
-        problem = ""
-        for _ in range(MAX_ATTEMPTS):
-            try:
-                message = self._request(prompt + feedback)
-            except ValidationError as exc:
-                problem = _describe_errors(exc)
-            else:
-                if message.stop_reason == "refusal":
-                    raise AnalyzeError(_refusal_text(message))
-                if message.parsed_output is not None:
-                    self.last_usage = {
-                        "input_tokens": message.usage.input_tokens,
-                        "output_tokens": message.usage.output_tokens,
-                    }
-                    return message.parsed_output
-                problem = "回覆裡沒有可解析的內容"
-            feedback = f"\n\n上一次的輸出未通過格式檢查，請修正後重新輸出完整結果：\n{problem}"
-
-        raise AnalyzeError(f"The reply did not match the expected format after {MAX_ATTEMPTS} attempts:\n{problem}")
-
-    def _request(self, user_text: str) -> Any:
-        try:
-            return self._client.messages.parse(
-                model=self._model,
-                max_tokens=self._max_tokens,
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": user_text}],
-                output_format=AnalysisResult,
-                output_config={"effort": self._effort},
-            )
-        except anthropic.AuthenticationError as exc:
-            raise AnalyzeError("The Anthropic API key was rejected. Check ANTHROPIC_API_KEY in .env.") from exc
-        except anthropic.APIConnectionError as exc:
-            raise AnalyzeError("Could not reach the Anthropic API. Check the network connection.") from exc
-        except anthropic.APIStatusError as exc:
-            raise AnalyzeError(f"Anthropic API error ({exc.status_code}): {exc.message}") from exc
+        return self._requester.request(SYSTEM_PROMPT, _build_prompt(transcript, info), AnalysisResult)
 
 
 def create_analyzer(settings: Settings) -> Analyzer:
@@ -111,17 +72,3 @@ def _build_prompt(transcript: Transcript, info: VideoInfo | None) -> str:
         f"{header}以下是逐字稿（語音辨識產生，可能有錯字，尤其是公司與股票名稱）：\n"
         f"<transcript>\n{transcript.to_text()}\n</transcript>"
     )
-
-
-def _describe_errors(exc: ValidationError) -> str:
-    lines = []
-    for error in exc.errors()[:MAX_FEEDBACK_LINES]:
-        path = ".".join(str(part) for part in error["loc"]) or "(整體)"
-        lines.append(f"- {path}：{error['msg']}")
-    return "\n".join(lines)
-
-
-def _refusal_text(message: Any) -> str:
-    details = getattr(message, "stop_details", None)
-    category = getattr(details, "category", None)
-    return f"Claude declined to analyse this transcript (category: {category or 'unspecified'})"
