@@ -81,6 +81,18 @@ def test_video_details_are_in_the_prompt_when_given(transcript, info):
     assert "影片標題" not in build_transcript_prompt(transcript, None)
 
 
+def test_the_prompt_keeps_foreign_companies_away_from_taiwan_tickers():
+    # Korean and Japanese companies (三星, SK海力士, 豐田) must not get a Taiwan code or market.
+    assert "韓國" in SYSTEM_PROMPT and "日本" in SYSTEM_PROMPT
+    assert "other" in SYSTEM_PROMPT
+    assert "不可以填台灣的股票代號" in SYSTEM_PROMPT
+
+
+def test_a_foreign_market_is_a_valid_answer(transcript):
+    stocks = StockMentions(stocks=[MentionedStock(name="三星", ticker="005930", market="other")])
+    assert StockFinder(FakeClient(reply(stocks)), MODEL).find(transcript)[0].market == "other"
+
+
 def test_the_prompt_tells_claude_to_skip_indexes_and_etfs():
     assert "不列大盤指數" in SYSTEM_PROMPT and "ETF" in SYSTEM_PROMPT
     assert "空陣列" in SYSTEM_PROMPT  # an episode without companies is a valid answer

@@ -23,7 +23,11 @@ JUDGMENT_MAX_TOKENS = 3000
 EFFORT = "medium"
 MAX_NOTE_CHARS = 200
 
-NOTE_UNSUPPORTED = {"tw_otc": "上櫃股票的 ROIC 尚未支援", "us": "美股的 ROIC 尚未支援"}
+NOTE_UNSUPPORTED = {
+    "tw_otc": "上櫃股票的 ROIC 尚未支援",
+    "us": "美股的 ROIC 尚未支援",
+    "other": "外國公司（非台股、美股）的 ROIC 尚未支援",  # never looked up among Taiwan listings: names can collide
+}
 NOTE_EXCHANGE_DOWN = "證交所資料暫時無法取得，稍後再試"
 NOTE_NO_PRICE = "證交所沒有這檔的最新收盤價"
 NOTE_NO_ESTIMATES = "沒有取得估計值，ROIC 以權益計算，標為不完整"

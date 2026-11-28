@@ -328,6 +328,13 @@ def test_only_estimated_figures_carry_the_estimate_mark():
     assert "股價 2,180.00　" in text and "股價 2,180.00（估）" not in text
 
 
+def test_a_foreign_company_card_says_which_market_it_is_from():
+    card = StockCard.model_validate(
+        {"mention": {"name": "三星", "ticker": "005930", "market": "other"}, "status": "unsupported", "note": "外國市場"}
+    )
+    assert "■ 三星 005930（外國）" in format_card(card)
+
+
 def test_incomplete_numbers_carry_a_warning():
     card = ready_card()
     numbers = card.numbers.model_copy(update={"incomplete": True, "uses_estimates": False, "estimated_fields": []})

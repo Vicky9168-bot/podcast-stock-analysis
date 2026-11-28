@@ -181,6 +181,21 @@ def test_unsupported_markets_show_context_only_and_touch_nothing(market):
     assert exchange.calls == []
 
 
+def test_a_foreign_company_is_never_looked_up_among_taiwan_listings():
+    # Samsung Electronics shares its short name with 三星科技 (5007). The ticker and market Claude
+    # gives for a Korean company must stop it from being matched to the Taiwanese one.
+    provider, exchange = make_provider()
+    claude = FakeClaude()
+    samsung = mention("三星", ticker="005930", market="other")
+    card = make_builder(provider, claude).build_cards([samsung])[0]
+    assert card.status == "unsupported"
+    assert card.note == NOTE_UNSUPPORTED["other"]
+    assert card.mention.ticker == "005930"  # the card keeps what the host talked about
+    assert card.numbers is None
+    assert claude.calls == []
+    assert exchange.calls == []
+
+
 def test_financial_company_is_insufficient_data_with_the_reason():
     provider, _ = make_provider()
     claude = FakeClaude()

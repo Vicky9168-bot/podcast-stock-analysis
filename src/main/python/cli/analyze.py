@@ -46,7 +46,7 @@ FINDER_OUTPUT_TOKENS = (1_500, 4_000)
 PER_STOCK_COST = (0.02, 0.05)  # one Claude judgment per listed stock, in US$
 ESTIMATE_CALL_COST = (0.01, 0.03)  # the single batched estimate for all listed stocks, in US$
 
-MARKET = {"tw_listed": "上市", "tw_otc": "上櫃", "us": "美股"}
+MARKET = {"tw_listed": "上市", "tw_otc": "上櫃", "us": "美股", "other": "外國"}
 VIEW = {"bullish": "看多", "bearish": "看空", "neutral": "沒有明確表態"}
 COMPANY_TYPE = {"long_term_compounder": "長期複利", "cyclical_value": "價值／景氣循環", "value_trap": "價值陷阱"}
 STATUS = {

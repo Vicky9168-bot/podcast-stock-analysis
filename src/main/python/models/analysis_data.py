@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Sentiment = Literal["bullish", "bearish", "neutral"]
-Market = Literal["tw_listed", "tw_otc", "us"]
+Market = Literal["tw_listed", "tw_otc", "us", "other"]  # other: a company listed outside Taiwan and the US
 
 
 class _Base(BaseModel):

@@ -26,7 +26,7 @@ const TABS = [
   { key: "transcript", label: "逐字稿" },
 ];
 const MODE_LABEL = { stock_analysis: "整理重點並分析個股", summary_only: "只整理重點", unknown: "尚未選擇" };
-const MARKET = { tw_listed: "上市", tw_otc: "上櫃", us: "美股" };
+const MARKET = { tw_listed: "上市", tw_otc: "上櫃", us: "美股", other: "外國" };
 const VIEW = { bullish: "看多", bearish: "看空", neutral: "沒有表態" };
 const COMPANY_TYPE = {
   long_term_compounder: "長期複利",

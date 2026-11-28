@@ -26,7 +26,8 @@ SYSTEM_PROMPT = """你是台灣財經 podcast 的重點整理助手，要把逐�
 提到的股票（mentioned_stocks）：
 - 只列節目明確討論的個別公司或股票，包含美股；不列大盤指數、ETF 和總體經濟指標。
 - ticker 只在逐字稿提到，或你十分確定時才填，否則填 null。
-- market 用 tw_listed（上市）、tw_otc（上櫃）、us（美股）；不確定填 null。
+- market 用 tw_listed（上市）、tw_otc（上櫃）、us（美股）、other（韓國、日本、中國等其他國家的公司）；不確定填 null。
+- 韓國、日本、中國等外國公司（例如三星電子、SK海力士、豐田）market 填 other，ticker 填 null 或該國原本的代號，不可以填台灣的股票代號；名稱跟台灣公司相同也一樣（台灣另有「三星科技」，與三星電子是不同公司）。
 - sentiment 是主持人對該股票的看法，不是你的判斷；沒有明確表態就填 neutral。
 - quote 要是逐字稿的原文片段，沒有合適的片段就填 null。"""
 
