@@ -559,3 +559,63 @@ def test_create_card_builder_wires_the_finmind_provider(monkeypatch):
     settings = Settings(anthropic_api_key="sk-ant-test")
     assert create_card_builder(settings, provider, finmind_provider=finmind)._finmind is finmind
     assert create_card_builder(settings, provider)._finmind is None
+
+
+# ---------------------------------------------------------------- scenarios must not be anchored on today
+def margin_of(provider, code):
+    f = provider.get_company(code).financials
+    return f.operating_income / f.revenue
+
+
+def batch_with_peak(code, peak):
+    return EstimateBatch(items=[CompanyEstimate(code=code, estimates=estimates(scenario_opm={"trough": 0.1, "mid": 0.2, "peak": peak}))])
+
+
+def test_the_estimate_prompt_shows_the_current_margin_apart_from_the_scenarios():
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    make_builder(provider, claude).build_cards([mention("台積電")])
+    prompt = claude.calls_for(EstimateBatch)[0]["messages"][0]["content"]
+    assert f"最近四季營業利益率 {margin_of(provider, '2330'):.1%}（現況，不是景氣情境）" in prompt
+
+
+def test_the_estimate_rules_say_peak_is_a_past_best_year_not_a_copy_of_today():
+    system = claude_system(EstimateBatch)
+    assert "過去景氣循環中最好的年度" in system
+    assert "不要直接填現況" in system
+
+
+def claude_system(output_format):
+    provider, _ = make_provider()
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    make_builder(provider, claude).build_cards([mention("台積電")])
+    return claude.calls_for(output_format)[0]["system"]
+
+
+@pytest.mark.parametrize(
+    "peak_ratio, wording",  # the estimated peak margin as a multiple of today's margin
+    [(1.0, "已達或超過估計的高點"), (0.9, "已達或超過估計的高點"), (1.05, "接近估計的高點"), (1.5, "明顯低於估計的高點")],
+)
+def test_the_judgment_prompt_states_where_today_stands_against_the_estimated_peak(peak_ratio, wording):
+    provider, _ = make_provider()
+    margin = margin_of(provider, "2330")
+    claude = FakeClaude([reply(batch_with_peak("2330", margin * peak_ratio))], [reply(judgment())])
+    make_builder(provider, claude).build_cards([mention("台積電")])
+    prompt = claude.calls_for(Judgment)[0]["messages"][0]["content"]
+    assert f"目前營業利益率 {margin:.1%}" in prompt
+    assert "估計的情境營業利益率：谷底 10.0%、中位 20.0%" in prompt
+    assert f"目前營業利益率相對估計高點：{wording}" in prompt
+
+
+def test_the_judgment_rules_forbid_calling_today_a_peak_just_because_two_roic_numbers_match():
+    system = claude_system(Judgment)
+    assert "只看輸入裡「目前營業利益率相對估計高點」" in system
+    assert "數字相近" in system
+
+
+def test_without_estimates_the_judgment_prompt_has_no_peak_comparison():
+    provider, _ = make_provider()
+    claude = FakeClaude(bad_replies(), [reply(judgment())])  # the estimate call fails
+    make_builder(provider, claude).build_cards([mention("台積電")])
+    prompt = claude.calls_for(Judgment)[0]["messages"][0]["content"]
+    assert "相對估計高點" not in prompt

@@ -242,3 +242,20 @@ def test_estimated_debt_and_cash_are_still_reported_on_the_numbers():
 def test_the_currency_defaults_to_twd_and_can_be_set():
     assert compute_card_numbers(financials(), price=120.0).currency == "TWD"
     assert compute_card_numbers(reported(), price=120.0, currency="USD").currency == "USD"
+
+
+def test_operating_margin_is_the_trailing_margin_not_a_scenario():
+    assert compute_card_numbers(financials(), price=120.0).operating_margin == pytest.approx(0.15)
+    assert compute_card_numbers(financials(revenue=0.0001, operating_income=0.0), price=120.0).operating_margin == 0
+
+
+def test_without_revenue_there_is_no_margin():
+    assert compute_card_numbers(financials(revenue=0.0, operating_income=0.0), price=120.0).operating_margin is None
+
+
+def test_the_peak_scenario_is_not_capped_at_the_current_roic():
+    # Today's margin is 15%. A 30% peak must give a peak ROIC above today's, and a 10% peak one below it.
+    high = compute_card_numbers(financials(), price=120.0, estimates=estimates(scenario_opm={"trough": 0.05, "mid": 0.15, "peak": 0.30}))
+    low = compute_card_numbers(financials(), price=120.0, estimates=estimates(scenario_opm={"trough": 0.03, "mid": 0.06, "peak": 0.10}))
+    assert high.scenario_roic["peak"] == pytest.approx(2 * high.roic)
+    assert low.scenario_roic["peak"] < low.roic

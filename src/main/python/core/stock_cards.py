@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import anthropic
 
 from core.config import Settings
-from core.roic import compute_card_numbers
+from core.roic import Financials, compute_card_numbers
 from core.structured_output import ClaudeRequestError, StructuredRequester
 from models.analysis_data import MentionedStock
 from models.stock_card_data import CardNumbers, EstimateBatch, Estimates, Judgment, StockCard
@@ -32,6 +32,7 @@ ESTIMATE_MAX_TOKENS = 4000
 JUDGMENT_MAX_TOKENS = 3000
 EFFORT = "medium"
 MAX_NOTE_CHARS = 200
+NEAR_PEAK_RATIO = 0.9  # today's margin at or above this share of the estimated peak counts as near it
 
 NOTE_UNSUPPORTED = {
     "tw_otc": "上櫃股票的 ROIC 尚未支援",
@@ -53,7 +54,7 @@ ESTIMATE_SYSTEM = """你是台股與美股財務分析助手。官方財報沒�
 - 每一家公司都要回覆一組估計，code 必須與輸入的代號完全相同，不可漏、不可多。
 - interest_debt（有息負債，含短長期借款與公司債）與 cash（現金及約當現金、短期投資），單位依輸入：台股是億元，美股是億美元，不能為負。輸入已附官方有息負債與現金的公司，這兩欄直接填輸入的數字。
 - wacc 是加權平均資金成本，用小數表示（0.08 代表 8%）。
-- scenario_opm 是營業利益率（小數）：trough 是景氣谷底年，mid 是景氣中位年，peak 是景氣高點年。
+- scenario_opm 是營業利益率（小數），描述公司過去數個景氣循環的區間，不是現況：trough 是景氣谷底年，mid 是循環平均，peak 是過去景氣循環中最好的年度。輸入會附最近四季的營業利益率（現況），peak 不要直接填現況；只有現況本身已是公司歷史最佳時，peak 才可以等於或高於現況。
 - 這些都是估計值，網頁上會標示「估計」。不確定時給出保守、合理的數字，不要拒絕回答。
 - 不要輸出任何輸入裡沒有的公司。"""
 
@@ -62,6 +63,7 @@ JUDGMENT_SYSTEM = """你是依 Vincent 商用課程 ROIC 框架（Economics × D
 規則：
 - 全部使用繁體中文，寫成能直接放進卡片的精簡短句；各欄位有長度限制。
 - 數字以輸入提供的為準，不要自己重新計算，也不要編造輸入沒有的數字。
+- 能不能說「現況接近景氣高點」，只看輸入裡「目前營業利益率相對估計高點」那一行：明顯低於就不可以說現況在高點；已達或超過時，要說明這是依估計的高點得出，仍屬估計。不可以只因為 ROIC 和某個情境 ROIC 數字相近就說現況是景氣高點。
 - 標示為「估計」的數字要在文字裡視為估計，不可當成確定的事實。
 - 沒有現金流資料，不要推測現金流的數值或品質。
 - Economics：ROIC 與 spread 代表什麼、高低的可能來源。Duration：高報酬能撐多久、再投資空間。Governance：資本配置與利益結構，只寫你有把握的部分。
@@ -285,6 +287,7 @@ def _describe_company(company: CompanyData) -> str:
             f"- {company.period_label}：營收 {_yi(f.revenue, unit)}、營業利益 {_yi(f.operating_income, unit)}、"
             f"稅率 {_pct(f.tax_rate)}\n"
             f"- 權益總計 {_yi(f.equity_total, unit)}（含非控制權益 {_yi(f.nci, unit)}）\n"
+            f"- {_current_margin(f)}\n"
             f"- 官方有息負債（含租賃）{_yi(f.interest_debt, unit)}、現金及短期投資 {_yi(f.cash, unit)}"
             "（財報數字，不必估計）\n"
             f"- 股價 {company.price:,.2f}、{shares}"
@@ -300,6 +303,7 @@ def _describe_company(company: CompanyData) -> str:
         f"代號 {company.code} {company.name}（產業別 {company.industry}）\n"
         f"- {period}：營收 {_yi(f.revenue)}、營業利益 {_yi(f.operating_income)}、稅率 {_pct(f.tax_rate)}\n"
         f"- 權益總計 {_yi(f.equity_total)}（含非控制權益 {_yi(f.nci)}）\n"
+        f"- {_current_margin(f)}\n"
         f"{official}"
         f"- 股價 {company.price:,.2f}（{price_date}）、{shares}"
     )
@@ -327,6 +331,13 @@ def _judgment_prompt(card: StockCard, company: CompanyData) -> str:
         names = {"trough": "谷底", "mid": "中位", "peak": "高點"}
         scenarios = "、".join(f"{names.get(k, k)} {v:.1%}" for k, v in numbers.scenario_roic.items())
         lines.append(f"- 景氣情境 ROIC：{scenarios}")
+    if card.estimates and numbers.operating_margin is not None:
+        margins = card.estimates.scenario_opm
+        lines.append(
+            f"- 目前營業利益率 {numbers.operating_margin:.1%}；Claude 估計的情境營業利益率：谷底 {margins.trough:.1%}、"
+            f"中位 {margins.mid:.1%}、高點 {margins.peak:.1%}"
+        )
+        lines.append(f"- 目前營業利益率相對估計高點：{_against_peak(numbers.operating_margin, margins.peak)}")
     if numbers.uses_estimates:
         lines.append(f"- 注意：以下數字用到估計值，不是官方資料：{'、'.join(numbers.estimated_fields)}")
     if numbers.incomplete:
@@ -335,6 +346,17 @@ def _judgment_prompt(card: StockCard, company: CompanyData) -> str:
 
 
 _SENTIMENT = {"bullish": "看多", "bearish": "看空", "neutral": "沒有明確表態"}
+
+
+def _current_margin(f: Financials) -> str:
+    return f"最近四季營業利益率 {f.operating_income / f.revenue:.1%}（現況，不是景氣情境）" if f.revenue > 0 else "最近四季營收為零"
+
+
+def _against_peak(margin: float, peak: float) -> str:
+    """Where today's margin stands against the estimated peak margin, as a fact the judgment must go by."""
+    if peak <= 0 or margin >= peak:
+        return "已達或超過估計的高點"
+    return "接近估計的高點" if margin / peak >= NEAR_PEAK_RATIO else "明顯低於估計的高點"
 
 
 def _official_note(company: CompanyData) -> str | None:

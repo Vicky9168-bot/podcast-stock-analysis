@@ -104,6 +104,7 @@ def compute_card_numbers(
         "pe_annualized": pe,
         "pb": pb,
         "nopat_annualized": nopat,
+        "operating_margin": financials.operating_income / financials.revenue if financials.revenue > 0 else None,
         "invested_capital": capital,
         "interest_debt": debt,
         "cash": cash,
