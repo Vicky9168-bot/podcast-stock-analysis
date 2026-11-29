@@ -1,0 +1,48 @@
+{
+ "msg": "success",
+ "status": 200,
+ "data": [
+  {
+   "industry_category": "半導體業",
+   "stock_id": "6488",
+   "stock_name": "環球晶",
+   "type": "tpex",
+   "date": "2026-11-29"
+  },
+  {
+   "industry_category": "半導體業",
+   "stock_id": "8299",
+   "stock_name": "群聯",
+   "type": "tpex",
+   "date": "2026-11-29"
+  },
+  {
+   "industry_category": "鋼鐵工業",
+   "stock_id": "2002",
+   "stock_name": "中鋼",
+   "type": "twse",
+   "date": "2026-11-29"
+  },
+  {
+   "industry_category": "半導體業",
+   "stock_id": "2330",
+   "stock_name": "台積電",
+   "type": "twse",
+   "date": "2026-11-29"
+  },
+  {
+   "industry_category": "電子工業",
+   "stock_id": "2330",
+   "stock_name": "台積電",
+   "type": "twse",
+   "date": "2026-11-29"
+  },
+  {
+   "industry_category": "金融保險",
+   "stock_id": "2881",
+   "stock_name": "富邦金",
+   "type": "twse",
+   "date": "2026-11-29"
+  }
+ ]
+}

@@ -1,0 +1,181 @@
+{
+ "msg": "success",
+ "status": 200,
+ "data": [
+  {
+   "date": "2025-09-30",
+   "stock_id": "8299",
+   "type": "EPS",
+   "value": 10.75,
+   "origin_name": "基本每股盈餘"
+  },
+  {
+   "date": "2025-09-30",
+   "stock_id": "8299",
+   "type": "TAX",
+   "value": 428761000.0,
+   "origin_name": "所得稅費用（利益）"
+  },
+  {
+   "date": "2025-09-30",
+   "stock_id": "8299",
+   "type": "OperatingIncome",
+   "value": 1424287000.0,
+   "origin_name": "營業利益（損失）"
+  },
+  {
+   "date": "2025-09-30",
+   "stock_id": "8299",
+   "type": "Revenue",
+   "value": 18136797000.0,
+   "origin_name": "營業收入"
+  },
+  {
+   "date": "2025-09-30",
+   "stock_id": "8299",
+   "type": "PreTaxIncome",
+   "value": 2655361000.0,
+   "origin_name": "稅前淨利（淨損）"
+  },
+  {
+   "date": "2025-12-31",
+   "stock_id": "8299",
+   "type": "EPS",
+   "value": 22.08,
+   "origin_name": "基本每股盈餘"
+  },
+  {
+   "date": "2025-12-31",
+   "stock_id": "8299",
+   "type": "TAX",
+   "value": 569632000.0,
+   "origin_name": "所得稅費用（利益）"
+  },
+  {
+   "date": "2025-12-31",
+   "stock_id": "8299",
+   "type": "OperatingIncome",
+   "value": 3334458000.0,
+   "origin_name": "營業利益（損失）"
+  },
+  {
+   "date": "2025-12-31",
+   "stock_id": "8299",
+   "type": "Revenue",
+   "value": 22798658000.0,
+   "origin_name": "營業收入"
+  },
+  {
+   "date": "2025-12-31",
+   "stock_id": "8299",
+   "type": "PreTaxIncome",
+   "value": 5198862000.0,
+   "origin_name": "稅前淨利（淨損）"
+  },
+  {
+   "date": "2026-03-31",
+   "stock_id": "8299",
+   "type": "EPS",
+   "value": 68.8,
+   "origin_name": "基本每股盈餘"
+  },
+  {
+   "date": "2026-03-31",
+   "stock_id": "8299",
+   "type": "TAX",
+   "value": 2722863000.0,
+   "origin_name": "所得稅費用（利益）"
+  },
+  {
+   "date": "2026-03-31",
+   "stock_id": "8299",
+   "type": "OperatingIncome",
+   "value": 14840530000.0,
+   "origin_name": "營業利益（損失）"
+  },
+  {
+   "date": "2026-03-31",
+   "stock_id": "8299",
+   "type": "Revenue",
+   "value": 40966953000.0,
+   "origin_name": "營業收入"
+  },
+  {
+   "date": "2026-03-31",
+   "stock_id": "8299",
+   "type": "PreTaxIncome",
+   "value": 17897844000.0,
+   "origin_name": "稅前淨利（淨損）"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "EPS",
+   "value": 118.57,
+   "origin_name": "基本每股盈餘"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "TAX",
+   "value": 4855798000.0,
+   "origin_name": "所得稅費用（利益）"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "OperatingIncome",
+   "value": 26370444000.0,
+   "origin_name": "營業利益（損失）"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "Revenue",
+   "value": 67888256000.0,
+   "origin_name": "營業收入"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "PreTaxIncome",
+   "value": 31074865000.0,
+   "origin_name": "稅前淨利（淨損）"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "TAX",
+   "value": 5427635000.0,
+   "origin_name": "所得稅費用（利益）"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "OperatingIncome",
+   "value": 32898209000.0,
+   "origin_name": "營業利益（損失）"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "Revenue",
+   "value": 86076332000.0,
+   "origin_name": "營業收入"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "PreTaxIncome",
+   "value": 35975701000.0,
+   "origin_name": "稅前淨利（淨損）"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "EPS",
+   "value": 138.0,
+   "origin_name": "基本每股盈餘"
+  }
+ ]
+}

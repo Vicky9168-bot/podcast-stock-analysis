@@ -1,0 +1,21 @@
+{
+ "msg": "success",
+ "status": 200,
+ "data": [
+  {
+   "date": "2026-11-27",
+   "stock_id": "2330",
+   "stock_name": "台積電",
+   "InternationalCode": "TW0002330008",
+   "ForeignInvestmentRemainingShares": 8414728064,
+   "ForeignInvestmentShares": 17517636906,
+   "ForeignInvestmentRemainRatio": 32.44,
+   "ForeignInvestmentSharesRatio": 67.55,
+   "ForeignInvestmentUpperLimitRatio": 100.0,
+   "ChineseInvestmentUpperLimitRatio": 100.0,
+   "NumberOfSharesIssued": 25932364970,
+   "RecentlyDeclareDate": "2026-11-27",
+   "note": "2"
+  }
+ ]
+}

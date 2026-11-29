@@ -83,3 +83,11 @@ def test_fmp_key_is_optional_and_hidden(tmp_path):
     with_key = load_settings(env_path=write_env(tmp_path, f"ANTHROPIC_API_KEY={KEY}\nFMP_API_KEY=fmp-secret\n"), environ={})
     assert with_key.fmp_api_key.get_secret_value() == "fmp-secret"
     assert "fmp-secret" not in repr(with_key)
+
+
+def test_finmind_token_is_optional_and_kept_secret(tmp_path):
+    without = load_settings(env_path=write_env(tmp_path, f"ANTHROPIC_API_KEY={KEY}\n"), environ={})
+    assert without.finmind_api_token.get_secret_value() == ""  # Taiwan data then comes from the exchange alone
+    with_token = load_settings(env_path=write_env(tmp_path, f"ANTHROPIC_API_KEY={KEY}\nFINMIND_API_TOKEN=fm-secret\n"), environ={})
+    assert with_token.finmind_api_token.get_secret_value() == "fm-secret"
+    assert "fm-secret" not in repr(with_token)

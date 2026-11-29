@@ -111,59 +111,8 @@ class TwseProvider:
     # ------------------------------------------------------------------ name matching
     def resolve(self, name: str, ticker: str | None = None) -> Resolution:
         """Match a mentioned company to a listed one. Never guesses: unclear cases need a check."""
-        basic = self._index("basic", "公司代號")
-        query = _normalize(name)
-        ticker = (ticker or "").strip() or None
-
-        code, candidates = self._match_name(name, query)
-        if code is None and candidates:
-            return Resolution(
-                status="needs_check",
-                candidates=candidates,
-                reason=f"「{name}」符合多家公司：{'、'.join(candidates[:5])}",
-            )
-        if code is None:
-            if ticker and ticker in basic:
-                return Resolution(
-                    status="needs_check",
-                    code=ticker,
-                    name=basic[ticker]["公司簡稱"],
-                    reason=f"代號 {ticker} 是{basic[ticker]['公司簡稱']}，但名稱「{name}」對不上",
-                )
-            return Resolution(status="not_found", reason=f"上市公司裡找不到「{name}」")
-
-        matched_name = basic[code]["公司簡稱"]
-        if ticker and ticker != code:
-            return Resolution(
-                status="needs_check",
-                code=code,
-                name=matched_name,
-                reason=f"名稱「{name}」對到 {code} {matched_name}，與給定代號 {ticker} 不一致",
-            )
-        return Resolution(status="matched", code=code, name=matched_name)
-
-    def _match_name(self, raw_name: str, query: str) -> tuple[str | None, list[str]]:
-        """Return (code, []) for one match, (None, candidates) when ambiguous, (None, []) if none."""
-        basic = self._index("basic", "公司代號")
-        shorts = {code: row["公司簡稱"] for code, row in basic.items()}
-
-        exact = [code for code, short in shorts.items() if short == raw_name.strip()]
-        if len(exact) == 1:
-            return exact[0], []
-
-        normalized = {code: _normalize(short) for code, short in shorts.items()}
-        same = [code for code, short in normalized.items() if short == query]
-        if len(same) == 1:
-            return same[0], []
-        if len(same) > 1:
-            return None, [shorts[code] for code in same]
-
-        if len(query) < MIN_PREFIX_CHARS:
-            return None, []
-        prefixed = [code for code, short in normalized.items() if short.startswith(query)]
-        if len(prefixed) == 1:
-            return prefixed[0], []
-        return None, [shorts[code] for code in prefixed]
+        names = {code: row["公司簡稱"] for code, row in self._index("basic", "公司代號").items()}
+        return resolve_name(names, name, ticker)
 
     # ------------------------------------------------------------------ company data
     def get_company(self, code: str) -> CompanyData:
@@ -258,6 +207,63 @@ class TwseProvider:
         temp = path.with_suffix(".tmp")
         temp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
         temp.replace(path)
+
+
+def resolve_name(names: dict[str, str], name: str, ticker: str | None = None, kind: str = "上市") -> Resolution:
+    """Match a mentioned name (and optional ticker) against {code: short name}. Never guesses.
+
+    Shared by the listed and the over-the-counter lookups; ``kind`` only words the messages.
+    """
+    query = _normalize(name)
+    ticker = (ticker or "").strip() or None
+
+    code, candidates = _match_name(names, name, query)
+    if code is None and candidates:
+        return Resolution(
+            status="needs_check",
+            candidates=candidates,
+            reason=f"「{name}」符合多家公司：{'、'.join(candidates[:5])}",
+        )
+    if code is None:
+        if ticker and ticker in names:
+            return Resolution(
+                status="needs_check",
+                code=ticker,
+                name=names[ticker],
+                reason=f"代號 {ticker} 是{names[ticker]}，但名稱「{name}」對不上",
+            )
+        return Resolution(status="not_found", reason=f"{kind}公司裡找不到「{name}」")
+
+    matched_name = names[code]
+    if ticker and ticker != code:
+        return Resolution(
+            status="needs_check",
+            code=code,
+            name=matched_name,
+            reason=f"名稱「{name}」對到 {code} {matched_name}，與給定代號 {ticker} 不一致",
+        )
+    return Resolution(status="matched", code=code, name=matched_name)
+
+
+def _match_name(shorts: dict[str, str], raw_name: str, query: str) -> tuple[str | None, list[str]]:
+    """Return (code, []) for one match, (None, candidates) when ambiguous, (None, []) if none."""
+    exact = [code for code, short in shorts.items() if short == raw_name.strip()]
+    if len(exact) == 1:
+        return exact[0], []
+
+    normalized = {code: _normalize(short) for code, short in shorts.items()}
+    same = [code for code, short in normalized.items() if short == query]
+    if len(same) == 1:
+        return same[0], []
+    if len(same) > 1:
+        return None, [shorts[code] for code in same]
+
+    if len(query) < MIN_PREFIX_CHARS:
+        return None, []
+    prefixed = [code for code, short in normalized.items() if short.startswith(query)]
+    if len(prefixed) == 1:
+        return prefixed[0], []
+    return None, [shorts[code] for code in prefixed]
 
 
 def _normalize(name: str) -> str:

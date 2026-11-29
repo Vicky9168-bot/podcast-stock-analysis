@@ -1,0 +1,21 @@
+{
+ "msg": "success",
+ "status": 200,
+ "data": [
+  {
+   "date": "2026-11-27",
+   "stock_id": "8299",
+   "stock_name": "群聯",
+   "InternationalCode": "",
+   "ForeignInvestmentRemainingShares": 123082135,
+   "ForeignInvestmentShares": 98003612,
+   "ForeignInvestmentRemainRatio": 55.67,
+   "ForeignInvestmentSharesRatio": 44.32,
+   "ForeignInvestmentUpperLimitRatio": 100.0,
+   "ChineseInvestmentUpperLimitRatio": 100.0,
+   "NumberOfSharesIssued": 221085747,
+   "RecentlyDeclareDate": "2026-04-16",
+   "note": ""
+  }
+ ]
+}

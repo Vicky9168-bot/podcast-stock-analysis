@@ -1,0 +1,42 @@
+{
+ "msg": "success",
+ "status": 200,
+ "data": [
+  {
+   "date": "2026-11-25",
+   "stock_id": "2330",
+   "Trading_Volume": 84911914,
+   "Trading_money": 179487749840,
+   "open": 2150.0,
+   "max": 2170.0,
+   "min": 2020.0,
+   "close": 2150.0,
+   "spread": -80.0,
+   "Trading_turnover": 286506
+  },
+  {
+   "date": "2026-11-26",
+   "stock_id": "2330",
+   "Trading_Volume": 45892693,
+   "Trading_money": 98655062940,
+   "open": 2150.0,
+   "max": 2170.0,
+   "min": 2120.0,
+   "close": 2145.0,
+   "spread": -5.0,
+   "Trading_turnover": 129341
+  },
+  {
+   "date": "2026-11-27",
+   "stock_id": "2330",
+   "Trading_Volume": 42505491,
+   "Trading_money": 92160703370,
+   "open": 2145.0,
+   "max": 2180.0,
+   "min": 2135.0,
+   "close": 2180.0,
+   "spread": 35.0,
+   "Trading_turnover": 75067
+  }
+ ]
+}

@@ -1,0 +1,118 @@
+{
+ "msg": "success",
+ "status": 200,
+ "data": [
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "CashAndCashEquivalents",
+   "value": 31547367000.0,
+   "origin_name": "現金及約當現金"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "ShorttermBorrowings",
+   "value": 3815630000.0,
+   "origin_name": "短期借款"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "BondsPayable",
+   "value": 25409592000.0,
+   "origin_name": "應付公司債"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "CapitalStock",
+   "value": 2211653000.0,
+   "origin_name": "股本合計"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "EquityAttributableToOwnersOfParent",
+   "value": 102058810000.0,
+   "origin_name": "歸屬於母公司業主之權益合計"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "NoncontrollingInterests",
+   "value": 13406000.0,
+   "origin_name": "非控制權益"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "Equity",
+   "value": 102072216000.0,
+   "origin_name": "權益總額"
+  },
+  {
+   "date": "2026-06-30",
+   "stock_id": "8299",
+   "type": "LongtermLiabilitiesCurrentPortion",
+   "value": 0.0,
+   "origin_name": "一年或一營業週期內到期長期負債"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "CashAndCashEquivalents",
+   "value": 25647714000.0,
+   "origin_name": "現金及約當現金"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "ShorttermBorrowings",
+   "value": 0.0,
+   "origin_name": "短期借款"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "BondsPayable",
+   "value": 25646345000.0,
+   "origin_name": "應付公司債"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "CapitalStock",
+   "value": 2214393000.0,
+   "origin_name": "股本合計"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "EquityAttributableToOwnersOfParent",
+   "value": 119491940000.0,
+   "origin_name": "歸屬於母公司業主之權益合計"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "NoncontrollingInterests",
+   "value": 27182000.0,
+   "origin_name": "非控制權益"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "Equity",
+   "value": 119519122000.0,
+   "origin_name": "權益總額"
+  },
+  {
+   "date": "2026-09-30",
+   "stock_id": "8299",
+   "type": "LongtermLiabilitiesCurrentPortion",
+   "value": 0.0,
+   "origin_name": "一年或一營業週期內到期長期負債"
+  }
+ ]
+}

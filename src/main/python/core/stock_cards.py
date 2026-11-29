@@ -1,5 +1,9 @@
 """Builds the stock cards for one episode (listed Taiwan stocks first, see design doc 6).
 
+Taiwan companies take their debt and cash from a ``FinmindProvider`` when one is given (listed
+ones fall back to the exchange data and Claude's estimates when FinMind has nothing or is down;
+over-the-counter ones need FinMind and are "unsupported" without it).
+
 US stocks are handled when an ``FmpProvider`` is given: their ticker is looked up directly and
 their filings report debt and cash, so only the cost of capital and the scenario margins are
 estimated. Without that provider US stocks stay "unsupported".
@@ -20,6 +24,7 @@ from core.roic import compute_card_numbers
 from core.structured_output import ClaudeRequestError, StructuredRequester
 from models.analysis_data import MentionedStock
 from models.stock_card_data import CardNumbers, EstimateBatch, Estimates, Judgment, StockCard
+from providers.finmind import FinmindError, FinmindProvider
 from providers.fmp import FmpError, FmpProvider
 from providers.twse import CompanyData, TwseError, TwseProvider
 
@@ -35,6 +40,8 @@ NOTE_UNSUPPORTED = {
 }
 NOTE_EXCHANGE_DOWN = "證交所資料暫時無法取得，稍後再試"
 NOTE_US_DOWN = "美股資料（FMP）暫時無法取得，稍後再試"
+NOTE_FINMIND_DOWN = "上櫃資料（FinMind）暫時無法取得，稍後再試"
+NOTE_OFFICIAL_TW = "有息負債與現金取自 FinMind 財報（不含租賃負債）"
 NOTE_NO_TICKER = "沒有股票代號，無法查美股財報，只顯示節目脈絡"
 NOTE_NO_PRICE = "證交所沒有這檔的最新收盤價"
 NOTE_NO_ESTIMATES = "沒有取得估計值，ROIC 以權益計算，標為不完整"
@@ -77,6 +84,7 @@ class _Run:
     companies: dict[int, CompanyData]
     exchange_down: bool = False
     us_down: bool = False
+    finmind_down: bool = False
 
 
 class CardBuilder:
@@ -86,9 +94,11 @@ class CardBuilder:
         estimate_requester: StructuredRequester,
         judgment_requester: StructuredRequester,
         us_provider: FmpProvider | None = None,
+        finmind_provider: FinmindProvider | None = None,
     ):
         self._provider = provider
         self._us_provider = us_provider
+        self._finmind = finmind_provider
         self._estimate_requester = estimate_requester
         self._judgment_requester = judgment_requester
 
@@ -131,6 +141,8 @@ class CardBuilder:
     def _classify(self, mention: MentionedStock, run: _Run) -> tuple[StockCard, CompanyData | None]:
         if mention.market == "us" and self._us_provider is not None:
             return self._classify_us(mention, run)
+        if mention.market == "tw_otc" and self._finmind is not None:
+            return self._classify_otc(mention, run)
         if mention.market in NOTE_UNSUPPORTED:
             return StockCard(mention=mention, status="unsupported", note=NOTE_UNSUPPORTED[mention.market]), None
         if run.exchange_down:
@@ -139,7 +151,7 @@ class CardBuilder:
         try:
             resolution = self._provider.resolve(mention.name, mention.ticker)
             if resolution.status == "matched":
-                company = self._provider.get_company(resolution.code)
+                company = self._official_company(resolution.code, run) or self._provider.get_company(resolution.code)
         except TwseError:
             run.exchange_down = True  # do not retry the exchange for every remaining stock
             return StockCard(mention=mention, status="insufficient_data", note=NOTE_EXCHANGE_DOWN), None
@@ -157,7 +169,37 @@ class CardBuilder:
         if company.price is None:
             return StockCard(mention=mention, status="insufficient_data", note=NOTE_NO_PRICE), None
         resolved = mention.model_copy(update={"ticker": company.code, "market": "tw_listed"})
-        return StockCard(mention=resolved, status="pending"), company
+        return StockCard(mention=resolved, status="pending", note=_official_note(company)), company
+
+    def _official_company(self, code: str, run: _Run) -> CompanyData | None:
+        """The company with FinMind's official debt and cash, or None to use the exchange data instead."""
+        if self._finmind is None or run.finmind_down:
+            return None
+        try:
+            company = self._finmind.get_company(code)
+        except FinmindError:
+            run.finmind_down = True  # do not retry the service for every remaining stock
+            return None
+        return company if company.financials is not None and company.price is not None else None
+
+    def _classify_otc(self, mention: MentionedStock, run: _Run) -> tuple[StockCard, CompanyData | None]:
+        if run.finmind_down:
+            return StockCard(mention=mention, status="insufficient_data", note=NOTE_FINMIND_DOWN), None
+        try:
+            resolution = self._finmind.resolve_otc(mention.name, mention.ticker)
+            company = self._finmind.get_company(resolution.code) if resolution.status == "matched" else None
+        except FinmindError:
+            run.finmind_down = True
+            return StockCard(mention=mention, status="insufficient_data", note=NOTE_FINMIND_DOWN), None
+
+        if resolution.status != "matched":
+            return StockCard(mention=mention, status="needs_check", note=_clip(resolution.reason)), None
+        if company.financials is None:
+            return StockCard(mention=mention, status="insufficient_data", note=_clip(company.unavailable_reason)), None
+        if company.price is None:
+            return StockCard(mention=mention, status="insufficient_data", note=NOTE_NO_PRICE), None
+        resolved = mention.model_copy(update={"ticker": company.code, "market": "tw_otc"})
+        return StockCard(mention=resolved, status="pending", note=_official_note(company)), company
 
     def _classify_us(self, mention: MentionedStock, run: _Run) -> tuple[StockCard, CompanyData | None]:
         symbol = (mention.ticker or "").strip()
@@ -217,7 +259,10 @@ class CardBuilder:
 
 
 def create_card_builder(
-    settings: Settings, provider: TwseProvider, us_provider: FmpProvider | None = None
+    settings: Settings,
+    provider: TwseProvider,
+    us_provider: FmpProvider | None = None,
+    finmind_provider: FinmindProvider | None = None,
 ) -> CardBuilder:
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key.get_secret_value())
     model = settings.claude_model
@@ -226,6 +271,7 @@ def create_card_builder(
         StructuredRequester(client, model, ESTIMATE_MAX_TOKENS, EFFORT, error_cls=CardError),
         StructuredRequester(client, model, JUDGMENT_MAX_TOKENS, EFFORT, error_cls=CardError),
         us_provider,
+        finmind_provider,
     )
 
 
@@ -244,11 +290,17 @@ def _describe_company(company: CompanyData) -> str:
             f"- 股價 {company.price:,.2f}、{shares}"
         )
     price_date = company.price_date.isoformat() if company.price_date else "日期不明"
+    period = company.period_label or f"累計 {f.quarter} 季（民國 {company.fiscal_year_roc} 年）"
+    official = (
+        f"- 官方有息負債（不含租賃）{_yi(f.interest_debt)}、現金及約當現金 {_yi(f.cash)}（財報數字，不必估計）\n"
+        if f.interest_debt is not None
+        else ""
+    )
     return (
         f"代號 {company.code} {company.name}（產業別 {company.industry}）\n"
-        f"- 累計 {f.quarter} 季（民國 {company.fiscal_year_roc} 年）：營收 {_yi(f.revenue)}、"
-        f"營業利益 {_yi(f.operating_income)}、稅率 {_pct(f.tax_rate)}\n"
+        f"- {period}：營收 {_yi(f.revenue)}、營業利益 {_yi(f.operating_income)}、稅率 {_pct(f.tax_rate)}\n"
         f"- 權益總計 {_yi(f.equity_total)}（含非控制權益 {_yi(f.nci)}）\n"
+        f"{official}"
         f"- 股價 {company.price:,.2f}（{price_date}）、{shares}"
     )
 
@@ -283,6 +335,11 @@ def _judgment_prompt(card: StockCard, company: CompanyData) -> str:
 
 
 _SENTIMENT = {"bullish": "看多", "bearish": "看空", "neutral": "沒有明確表態"}
+
+
+def _official_note(company: CompanyData) -> str | None:
+    """Tells the reader the debt and cash are the filing's own figures, and that leases are not in them."""
+    return NOTE_OFFICIAL_TW if company.financials.interest_debt is not None else None
 
 
 def _unit(currency: str) -> str:

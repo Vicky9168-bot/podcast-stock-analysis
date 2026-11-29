@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+from finmind_fakes import make_finmind
 from fmp_fakes import make_fmp
 from twse_fakes import basic_row, load_rows, make_provider
 
@@ -9,6 +10,7 @@ from core.config import Settings
 from core.roic import compute_card_numbers
 from core.stock_cards import (
     NOTE_EXCHANGE_DOWN,
+    NOTE_FINMIND_DOWN,
     NOTE_JUDGMENT_FAILED,
     NOTE_NO_ESTIMATES,
     NOTE_UNSUPPORTED,
@@ -19,6 +21,7 @@ from core.stock_cards import (
 from core.structured_output import StructuredRequester
 from models.analysis_data import MentionedStock
 from models.stock_card_data import CompanyEstimate, EstimateBatch, Estimates, Judgment
+from providers.finmind import FinmindError
 from providers.fmp import REASON_ADR, REASON_FINANCIAL as REASON_US_FINANCIAL, REASON_NOT_COVERED, FmpError
 from providers.twse import REASON_FINANCIAL, TwseProvider
 
@@ -79,10 +82,10 @@ class FakeClaude:
         return [call for call in self.calls if call["output_format"] is output_format]
 
 
-def make_builder(provider, claude, us_provider=None):
+def make_builder(provider, claude, us_provider=None, finmind=None):
     estimate = StructuredRequester(claude, "m", 100, "low", error_cls=CardError)
     judge = StructuredRequester(claude, "m", 100, "low", error_cls=CardError)
-    return CardBuilder(provider, estimate, judge, us_provider)
+    return CardBuilder(provider, estimate, judge, us_provider, finmind)
 
 
 def mention(name, **kwargs):
@@ -446,3 +449,113 @@ def test_create_card_builder_wires_the_us_provider(monkeypatch):
     settings = Settings(anthropic_api_key="sk-ant-test")
     assert create_card_builder(settings, provider, fmp)._us_provider is fmp
     assert create_card_builder(settings, provider)._us_provider is None
+
+
+# ---------------------------------------------------------------- Taiwan stocks through FinMind
+OFFICIAL_DEBT = (770315125000 + 48065708000 + 213198411000) / 1e8  # 台積電's four interest-bearing lines, 億元
+OFFICIAL_CASH = 3621893991000 / 1e8
+
+
+def test_a_listed_company_gets_the_official_debt_and_cash_not_claudes_guess():
+    provider, _ = make_provider()
+    finmind, _ = make_finmind()
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    card = make_builder(provider, claude, finmind=finmind).build_cards([mention("台積電", market="tw_listed")])[0]
+    assert card.status == "ready"
+    numbers = card.numbers
+    assert numbers.interest_debt == pytest.approx(OFFICIAL_DEBT)  # Claude said 4,000
+    assert numbers.cash == pytest.approx(OFFICIAL_CASH)  # Claude said 1,000
+    assert "invested_capital" not in numbers.estimated_fields and "roic" not in numbers.estimated_fields
+    assert "wacc" in numbers.estimated_fields  # the cost of capital is still Claude's
+    assert numbers.currency == "TWD"
+
+
+def test_the_card_says_where_the_debt_figure_comes_from_and_that_leases_are_not_in_it():
+    provider, _ = make_provider()
+    finmind, _ = make_finmind()
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    card = make_builder(provider, claude, finmind=finmind).build_cards([mention("台積電")])[0]
+    assert "FinMind" in card.note
+    assert "不含租賃" in card.note
+
+
+def test_claude_is_told_the_official_debt_and_cash_are_not_to_be_estimated():
+    provider, _ = make_provider()
+    finmind, _ = make_finmind()
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    make_builder(provider, claude, finmind=finmind).build_cards([mention("台積電")])
+    prompt = claude.calls_for(EstimateBatch)[0]["messages"][0]["content"]
+    assert "官方有息負債（不含租賃）10,316 億" in prompt
+    assert "不必估計" in prompt
+
+
+def test_a_company_finmind_lacks_falls_back_to_the_exchange_and_estimates():
+    provider, _ = make_provider()
+    finmind, _ = make_finmind()  # has no 國巨 (2327)
+    claude = FakeClaude([reply(batch_for("2327"))], [reply(judgment())])
+    card = make_builder(provider, claude, finmind=finmind).build_cards([mention("國巨")])[0]
+    assert card.status == "ready"
+    assert "invested_capital" in card.numbers.estimated_fields  # debt and cash are Claude's again
+    assert "FinMind" not in (card.note or "")
+
+
+def test_when_finmind_is_down_every_listed_company_falls_back_and_it_is_asked_only_once():
+    provider, _ = make_provider()
+    finmind, fake = make_finmind(error=FinmindError("連不上 FinMind（網路問題）"), attempts=1)
+    claude = FakeClaude([reply(batch_for("2330", "2327"))], [reply(judgment())] * 2)
+    built = make_builder(provider, claude, finmind=finmind).build_cards([mention("台積電"), mention("國巨")])
+    assert [card.status for card in built] == ["ready", "ready"]
+    assert "invested_capital" in built[0].numbers.estimated_fields
+    assert len(fake.calls) == 1
+
+
+def test_a_financial_company_stays_unsupported_with_finmind_too():
+    provider, _ = make_provider()
+    finmind, _ = make_finmind()
+    claude = FakeClaude()
+    card = make_builder(provider, claude, finmind=finmind).build_cards([mention("國泰金", market="tw_listed")])[0]
+    assert card.status == "insufficient_data"
+    assert card.note == REASON_FINANCIAL
+    assert claude.calls == []
+
+
+def test_an_over_the_counter_company_gets_a_full_card():
+    provider, _ = make_provider()
+    finmind, _ = make_finmind()
+    claude = FakeClaude([reply(batch_for("8299"))], [reply(judgment())])
+    card = make_builder(provider, claude, finmind=finmind).build_cards([mention("群聯", market="tw_otc")])[0]
+    assert card.status == "ready"
+    assert (card.mention.ticker, card.mention.market) == ("8299", "tw_otc")
+    assert card.numbers.interest_debt == pytest.approx(25646345000 / 1e8)
+    assert "不含租賃" in card.note
+
+
+def test_over_the_counter_stays_unsupported_without_a_finmind_provider():
+    provider, _ = make_provider()
+    card = make_builder(provider, FakeClaude()).build_cards([mention("群聯", market="tw_otc")])[0]
+    assert card.status == "unsupported" and card.note == NOTE_UNSUPPORTED["tw_otc"]
+
+
+def test_an_over_the_counter_name_that_cannot_be_matched_needs_a_check():
+    provider, _ = make_provider()
+    finmind, _ = make_finmind()
+    card = make_builder(provider, FakeClaude(), finmind=finmind).build_cards([mention("不存在的公司", market="tw_otc")])[0]
+    assert card.status == "needs_check"
+    assert "上櫃" in card.note
+
+
+def test_when_finmind_is_down_an_over_the_counter_company_cannot_fall_back():
+    provider, _ = make_provider()
+    finmind, _ = make_finmind(error=FinmindError("boom"), attempts=1)
+    card = make_builder(provider, FakeClaude(), finmind=finmind).build_cards([mention("群聯", market="tw_otc")])[0]
+    assert card.status == "insufficient_data"
+    assert card.note == NOTE_FINMIND_DOWN
+
+
+def test_create_card_builder_wires_the_finmind_provider(monkeypatch):
+    monkeypatch.setattr(cards_module.anthropic, "Anthropic", lambda **kwargs: FakeClaude())
+    provider, _ = make_provider()
+    finmind, _ = make_finmind()
+    settings = Settings(anthropic_api_key="sk-ant-test")
+    assert create_card_builder(settings, provider, finmind_provider=finmind)._finmind is finmind
+    assert create_card_builder(settings, provider)._finmind is None

@@ -617,7 +617,7 @@ function numbersView(n) {
       metric("本益比（年化）", ratio(n.pe_annualized)),
       metric("股價淨值比", ratio(n.pb)),
       metric("現價隱含的獲利是目前的", ratio(n.required_vs_current_x), { estimated: est.has("required_vs_current_x") }),
-      officialDebtAndCash(n) ? metric("官方有息負債（含租賃）", money(n.interest_debt)) : null,
+      officialDebtAndCash(n) ? metric(n.currency === "USD" ? "官方有息負債（含租賃）" : "官方有息負債（不含租賃）", money(n.interest_debt)) : null,
       officialDebtAndCash(n) ? metric("官方現金", money(n.cash)) : null,
       metric("現金流", "資料不足", { unavailable: true }),
     ),

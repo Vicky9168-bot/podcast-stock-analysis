@@ -359,6 +359,22 @@ def test_the_us_provider_is_wired_only_when_a_key_is_set(tmp_path):
     assert without._us_provider is None
 
 
+def test_a_taiwan_card_with_official_debt_says_leases_are_not_in_it():
+    payload = us_card().model_dump()
+    payload["mention"] = {"name": "台積電", "ticker": "2330", "market": "tw_listed", "sentiment": "bullish"}
+    payload["numbers"].update({"currency": "TWD", "interest_debt": 10316.0, "cash": 36219.0})
+    text = format_card(StockCard.model_validate(payload))
+    assert "官方數字：有息負債 10,316、現金 36,219（億元，不含租賃）" in text
+    assert "含租賃）" not in text.replace("不含租賃", "")
+
+
+def test_default_builder_adds_finmind_only_with_a_token(tmp_path):
+    with_token = default_builder(Settings(anthropic_api_key="sk-ant-test", finmind_api_token="fm-token", output_dir=tmp_path))
+    without = default_builder(Settings(anthropic_api_key="sk-ant-test", output_dir=tmp_path))
+    assert with_token._finmind is not None
+    assert without._finmind is None
+
+
 def test_only_estimated_figures_carry_the_estimate_mark():
     text = format_card(ready_card())
     assert "市值 565,326 億　" in text and "市值 565,326 億（估）" not in text

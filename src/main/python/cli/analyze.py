@@ -36,6 +36,7 @@ from core.structured_output import ClaudeRequestError  # noqa: E402
 from models.analysis_data import MentionedStock  # noqa: E402
 from models.stock_card_data import StockCard  # noqa: E402
 from models.transcript_data import format_timestamp  # noqa: E402
+from providers.finmind import FinmindProvider  # noqa: E402
 from providers.fmp import FmpProvider  # noqa: E402
 from providers.twse import TwseProvider  # noqa: E402
 from services.youtube_service import YoutubeError, YoutubeService  # noqa: E402
@@ -226,7 +227,9 @@ def default_builder(settings: Settings) -> CardBuilder:
     cache_dir = settings.output_dir / CACHE_DIR
     key = settings.fmp_api_key.get_secret_value()
     us_provider = FmpProvider(key, cache_dir=cache_dir) if key else None  # no key: US stays unsupported
-    return create_card_builder(settings, TwseProvider(cache_dir=cache_dir), us_provider)
+    token = settings.finmind_api_token.get_secret_value()
+    finmind = FinmindProvider(token, cache_dir=cache_dir) if token else None  # no token: exchange data only
+    return create_card_builder(settings, TwseProvider(cache_dir=cache_dir), us_provider, finmind)
 
 
 # ---------------------------------------------------------------- cost
@@ -304,7 +307,8 @@ def format_card(card: StockCard, from_episode: bool = True) -> str:
         margins = given.scenario_opm
         reported = numbers.interest_debt is not None and "invested_capital" not in estimated
         if reported:
-            lines.append(f"  官方數字：有息負債 {numbers.interest_debt:,.0f}、現金 {numbers.cash:,.0f}（{money}，含租賃）")
+            leases = "含租賃" if numbers.currency == "USD" else "不含租賃"
+            lines.append(f"  官方數字：有息負債 {numbers.interest_debt:,.0f}、現金 {numbers.cash:,.0f}（{money}，{leases}）")
         guess = "" if reported else f"有息負債 {given.interest_debt:,.0f}　現金 {given.cash:,.0f}　"
         lines.append(
             f"  Claude 的估計（{'比率' if reported else f'{money}／比率'}）：{guess}"

@@ -185,6 +185,14 @@ def test_us_card_shows_the_official_debt_and_cash_not_claudes_guess():
     assert "資金成本 WACC 9.0% 估" in text  # the ratios are still Claude's estimates
 
 
+def test_taiwan_card_with_official_debt_says_leases_are_not_in_it():
+    card = card_with("TWD", reported=True)
+    text = render_detail(card)
+    assert "官方有息負債（不含租賃） 381 億" in text
+    assert "官方現金 977 億" in text
+    assert "含租賃）" not in text.replace("不含租賃", "")
+
+
 def test_taiwan_card_keeps_the_plain_yi_unit_and_claudes_debt_and_cash():
     text = render_detail(card_with("TWD", reported=False))
     assert "36,268 億" in text and "美元" not in text
