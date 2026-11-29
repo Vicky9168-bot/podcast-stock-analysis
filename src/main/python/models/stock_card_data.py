@@ -68,6 +68,8 @@ class CardNumbers(_Base):
     invested_capital: float
     interest_debt: float | None = None  # the debt and cash that went into the numbers, reported or estimated
     cash: float | None = None
+    nopat_run_rate: float | None = None  # the latest quarter's NOPAT times four; empty without a single quarter
+    roic_run_rate: float | None = None  # that over the same capital as ``roic``
     operating_margin: float | None = None  # trailing operating income over revenue: today's margin, not a scenario
     roic: float | None = None
     wacc: float

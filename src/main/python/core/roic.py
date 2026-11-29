@@ -16,11 +16,11 @@ DEFAULT_GROWTH = 0.03  # perpetual growth behind "what NOPAT does the price impl
 # CardNumbers fields that depend on an estimate. Debt and cash feed the first three; the cost of
 # capital and the scenario margins feed the rest. When the filing reports debt and cash itself,
 # the first three are official figures and are not labelled as estimates.
-_DEBT_CASH_DEPENDENT = ("enterprise_value", "invested_capital", "roic")
+_DEBT_CASH_DEPENDENT = ("enterprise_value", "invested_capital", "roic", "roic_run_rate")
 _WACC_DEPENDENT = ("wacc", "spread", "required_nopat", "required_vs_current_x")
 _SCENARIO_DEPENDENT = ("scenario_roic",)
 _FIELD_ORDER = (
-    "enterprise_value", "invested_capital", "roic", "wacc", "spread", "scenario_roic",
+    "enterprise_value", "invested_capital", "roic", "roic_run_rate", "wacc", "spread", "scenario_roic",
     "required_nopat", "required_vs_current_x",
 )
 
@@ -43,6 +43,10 @@ class Financials(BaseModel):
     # not). Both must be present to be used; otherwise the estimates stand in.
     interest_debt: float | None = None
     cash: float | None = None
+    # The newest single quarter, when the source gives quarters one by one (FinMind and FMP do, the
+    # exchange's year-to-date files do not). Used to show the pace of the latest quarter.
+    latest_quarter_revenue: float | None = None
+    latest_quarter_operating_income: float | None = None
 
 
 def compute_card_numbers(
@@ -74,6 +78,14 @@ def compute_card_numbers(
 
     capital = financials.equity_total + debt - cash
     roic = nopat / capital if capital > 0 else None
+    # The latest quarter times four, on the same capital: the pace of the newest quarter, next to the
+    # year's total. For a growing company it is higher, and it takes no account of seasonality.
+    nopat_run_rate = (
+        financials.latest_quarter_operating_income * (1 - tax_rate) * 4
+        if financials.latest_quarter_operating_income is not None
+        else None
+    )
+    roic_run_rate = nopat_run_rate / capital if nopat_run_rate is not None and capital > 0 else None
     spread = roic - wacc if roic is not None else None
 
     # Scenarios use the same cash-netted capital as ``roic``, so the two are comparable. (The
@@ -116,6 +128,8 @@ def compute_card_numbers(
         "interest_debt": debt,
         "cash": cash,
         "roic": roic,
+        "nopat_run_rate": nopat_run_rate,
+        "roic_run_rate": roic_run_rate,
         "wacc": wacc,
         "spread": spread,
         "scenario_roic": scenario_roic,

@@ -326,6 +326,11 @@ def format_card(card: StockCard, from_episode: bool = True) -> str:
         f"  股價 {numbers.price:,.2f}　ROIC {_pct(numbers.roic)}{tag('roic')}　"
         f"資金成本 {_pct(numbers.wacc)}{tag('wacc')}　差距 {_pct(numbers.spread, signed=True)}{tag('spread')}"
     )
+    if numbers.roic_run_rate is not None and numbers.roic is not None:
+        lines.append(
+            f"  ROIC 兩種算法：四季合計 {_pct(numbers.roic)}{tag('roic')}（稅後營業利益 {numbers.nopat_annualized:,.0f} {unit}）／"
+            f"最新單季年化 {_pct(numbers.roic_run_rate)}{tag('roic_run_rate')}（{numbers.nopat_run_rate:,.0f} {unit}）"
+        )
     lines.append(
         f"  市值 {numbers.market_cap:,.0f} {unit}　本益比 {_ratio(numbers.pe_annualized)}　股價淨值比 {_ratio(numbers.pb)}　"
         "現金流 資料不足"

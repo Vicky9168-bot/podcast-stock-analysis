@@ -269,5 +269,7 @@ def _build_financials(
         shares_m=share_count / 1e6,
         interest_debt=sum(sheet.get(line, 0.0) for line in DEBT_LINES) * TWD_TO_YI,
         cash=cash * TWD_TO_YI,
+        latest_quarter_revenue=rows[-1]["Revenue"] * TWD_TO_YI,
+        latest_quarter_operating_income=rows[-1]["OperatingIncome"] * TWD_TO_YI,
     )
     return financials, dates[-1]

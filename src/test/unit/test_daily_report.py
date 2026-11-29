@@ -107,6 +107,29 @@ def test_the_judgment_the_quote_and_the_blind_spots_are_on_the_page():
         assert text in html
 
 
+def with_run_rate(card):
+    payload = card.model_dump()
+    payload["numbers"].update({"roic_run_rate": 0.637, "nopat_run_rate": 29300.0})
+    return StockCard.model_validate(payload)
+
+
+def test_the_card_shows_the_four_quarter_and_the_latest_quarter_figures_side_by_side():
+    html = build_html([saved(cards=[with_run_rate(tw_card())])], "2026-11-29")
+    assert "ROIC（四季合計）</dt><dd>53.7%</dd>" in html
+    assert "ROIC（最新單季年化）</dt><dd>63.7%</dd>" in html
+    assert "稅後營業利益（四季合計）</dt><dd>23,000 億</dd>" in html
+    assert "稅後營業利益（最新單季年化）</dt><dd>29,300 億</dd>" in html
+    assert "最新單季年化" not in build_html([saved(cards=[tw_card()])], "2026-11-29")
+
+
+def test_the_run_rate_is_marked_when_it_rests_on_estimates():
+    card = with_run_rate(tw_card())
+    payload = card.model_dump()
+    payload["numbers"]["estimated_fields"] = ["roic_run_rate"]
+    html = build_html([saved(cards=[StockCard.model_validate(payload)])], "2026-11-29")
+    assert '最新單季年化）</dt><dd>63.7%<sup class="est">估</sup></dd>' in html
+
+
 def test_a_raised_peak_scenario_is_explained_on_the_card():
     card = tw_card()
     payload = card.model_dump()

@@ -203,11 +203,14 @@ def _card(card: StockCard) -> str:
     metric = lambda label, value, field=None: (  # noqa: E731
         f"<div><dt>{label}</dt><dd>{value}{ESTIMATE_MARK if field in estimated else ''}</dd></div>"
     )
+    both = numbers.roic_run_rate is not None  # the latest quarter is known: show it beside the year's total
     rows = [
-        metric("ROIC", _pct(numbers.roic), "roic"),
+        metric("ROIC（四季合計）" if both else "ROIC", _pct(numbers.roic), "roic"),
+        metric("ROIC（最新單季年化）", _pct(numbers.roic_run_rate), "roic_run_rate") if both else "",
         metric("資金成本 WACC", _pct(numbers.wacc), "wacc"),
         metric("與資金成本的差", _pct(numbers.spread, signed=True), "spread"),
-        metric("年化稅後營業利益", amount(numbers.nopat_annualized)),
+        metric("稅後營業利益（四季合計）" if both else "年化稅後營業利益", amount(numbers.nopat_annualized)),
+        metric("稅後營業利益（最新單季年化）", amount(numbers.nopat_run_rate)) if both else "",
         metric("投入資本", amount(numbers.invested_capital), "invested_capital"),
         metric("市值", amount(numbers.market_cap)),
         metric("企業價值", amount(numbers.enterprise_value), "enterprise_value"),

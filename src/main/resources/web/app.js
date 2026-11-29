@@ -592,6 +592,7 @@ function numbersView(n) {
   const est = new Set(n.estimated_fields);
   const unit = unitOf(n.currency);
   const money = (v) => yi(v, unit);
+  const both = isFiniteNumber(n.roic_run_rate); // the latest quarter is known: show it beside the year's total
   const scenarios = Object.entries(n.scenario_roic || {});
   return [
     h("h4", {}, "數字"),
@@ -606,10 +607,12 @@ function numbersView(n) {
     h(
       "dl",
       { class: "metrics" },
-      metric("ROIC", pct(n.roic), { estimated: est.has("roic") }),
+      metric(both ? "ROIC（四季合計）" : "ROIC", pct(n.roic), { estimated: est.has("roic") }),
+      both ? metric("ROIC（最新單季年化）", pct(n.roic_run_rate), { estimated: est.has("roic_run_rate") }) : null,
       metric("資金成本 WACC", pct(n.wacc), { estimated: est.has("wacc") }),
       metric("與資金成本的差", signedPct(n.spread), { estimated: est.has("spread") }),
-      metric("年化稅後營業利益", money(n.nopat_annualized)),
+      metric(both ? "稅後營業利益（四季合計）" : "年化稅後營業利益", money(n.nopat_annualized)),
+      both ? metric("稅後營業利益（最新單季年化）", money(n.nopat_run_rate)) : null,
       metric("投入資本", money(n.invested_capital), { estimated: est.has("invested_capital") }),
       metric("市值", money(n.market_cap)),
       metric("企業價值", money(n.enterprise_value), { estimated: est.has("enterprise_value") }),

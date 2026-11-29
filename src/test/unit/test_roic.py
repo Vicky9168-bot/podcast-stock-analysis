@@ -289,3 +289,56 @@ def test_the_peak_scenario_is_not_capped_at_the_current_roic():
     # Today's margin is 15%. A 30% peak must give a peak ROIC above today's.
     high = compute_card_numbers(financials(), price=120.0, estimates=estimates(scenario_opm={"trough": 0.05, "mid": 0.15, "peak": 0.30}))
     assert high.scenario_roic["peak"] == pytest.approx(2 * high.roic)
+
+
+# ---------------------------------------------------------------- the latest quarter, annualised
+def latest(**overrides):
+    # A quarter that earns 60 on revenue 300 (a 20% margin), against 150 on 1,000 over the year so far.
+    return financials(latest_quarter_revenue=300.0, latest_quarter_operating_income=60.0, **overrides)
+
+
+def test_run_rate_nopat_and_roic_annualise_the_latest_quarter_on_the_same_capital():
+    n = compute_card_numbers(latest(), price=120.0, estimates=estimates())
+    assert n.nopat_annualized == pytest.approx(240.0)  # the year-to-date figure, unchanged
+    assert n.nopat_run_rate == pytest.approx(60 * 0.8 * 4)  # 192
+    assert n.roic_run_rate == pytest.approx(192 / 900)  # capital 900 = 800 + 200 - 100, as for roic
+    assert n.invested_capital == pytest.approx(900.0)
+
+
+def test_run_rate_equals_the_main_figures_when_the_quarter_is_an_average_one():
+    # Four quarters summed (quarter=4) with the latest one exactly a quarter of the year.
+    n = compute_card_numbers(
+        financials(quarter=4, latest_quarter_revenue=250.0, latest_quarter_operating_income=37.5), price=120.0, estimates=estimates()
+    )
+    assert n.roic_run_rate == pytest.approx(n.roic)
+    assert n.nopat_run_rate == pytest.approx(n.nopat_annualized)
+
+
+def test_run_rate_uses_the_same_tax_rate_as_the_main_figures():
+    n = compute_card_numbers(latest(tax_rate=0.5), price=120.0, estimates=estimates())
+    assert n.nopat_run_rate == pytest.approx(60 * 0.5 * 4)
+
+
+def test_without_the_latest_quarter_there_is_no_run_rate():
+    n = compute_card_numbers(financials(), price=120.0, estimates=estimates())
+    assert n.nopat_run_rate is None and n.roic_run_rate is None
+
+
+def test_a_non_positive_capital_leaves_the_run_roic_empty_but_keeps_the_nopat():
+    n = compute_card_numbers(latest(equity_total=-500.0), price=120.0, estimates=estimates())
+    assert n.roic is None and n.roic_run_rate is None
+    assert n.nopat_run_rate == pytest.approx(192.0)
+
+
+def test_run_roic_is_labelled_an_estimate_exactly_when_the_debt_and_cash_are():
+    guessed = compute_card_numbers(latest(), price=120.0, estimates=estimates())
+    assert "roic_run_rate" in guessed.estimated_fields
+    official = compute_card_numbers(latest(interest_debt=200.0, cash=100.0), price=120.0, estimates=estimates())
+    assert "roic_run_rate" not in official.estimated_fields and "roic" not in official.estimated_fields
+
+
+def test_a_loss_making_quarter_gives_a_negative_run_rate():
+    n = compute_card_numbers(
+        financials(latest_quarter_revenue=300.0, latest_quarter_operating_income=-30.0), price=120.0, estimates=estimates()
+    )
+    assert n.nopat_run_rate < 0 and n.roic_run_rate < 0

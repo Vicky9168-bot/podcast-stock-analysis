@@ -641,3 +641,21 @@ def test_without_estimates_the_judgment_prompt_has_no_peak_comparison():
     make_builder(provider, claude).build_cards([mention("台積電")])
     prompt = claude.calls_for(Judgment)[0]["messages"][0]["content"]
     assert "相對估計高點" not in prompt
+
+
+# ---------------------------------------------------------------- the run rate in the judgment prompt
+def test_the_judgment_prompt_puts_the_run_rate_next_to_the_four_quarter_figures():
+    provider, _ = make_provider()
+    finmind, _ = make_finmind()
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    card = make_builder(provider, claude, finmind=finmind).build_cards([mention("台積電")])[0]
+    prompt = claude.calls_for(Judgment)[0]["messages"][0]["content"]
+    assert f"ROIC 兩種算法：四季合計 {card.numbers.roic:.1%}、最新單季年化 {card.numbers.roic_run_rate:.1%}" in prompt
+    assert "單季放大四倍" in claude_system(Judgment)  # the rules say what the run rate is not
+
+
+def test_without_a_single_quarter_the_prompt_has_no_run_rate_line():
+    provider, _ = make_provider()  # the exchange's year-to-date data has no single quarter
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    make_builder(provider, claude).build_cards([mention("台積電")])
+    assert "最新單季年化" not in claude.calls_for(Judgment)[0]["messages"][0]["content"]

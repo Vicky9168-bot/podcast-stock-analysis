@@ -185,6 +185,17 @@ def test_us_card_shows_the_official_debt_and_cash_not_claudes_guess():
     assert "資金成本 WACC 9.0% 估" in text  # the ratios are still Claude's estimates
 
 
+def test_both_ways_of_counting_roic_are_shown_side_by_side():
+    card = card_with("TWD", reported=True)
+    card["numbers"].update({"roic_run_rate": 0.637, "nopat_run_rate": 29300.0})
+    text = render_detail(card)
+    assert "ROIC（四季合計） 20.0%" in text
+    assert "ROIC（最新單季年化） 63.7%" in text
+    assert "稅後營業利益（四季合計） 1,997 億" in text
+    assert "稅後營業利益（最新單季年化） 29,300 億" in text
+    assert "最新單季" not in render_detail(card_with("TWD", reported=True))
+
+
 def test_a_raised_peak_scenario_is_explained_on_the_card():
     card = card_with("TWD", reported=True)
     card["numbers"].update({"peak_margin_raised": True, "operating_margin": 0.58})

@@ -66,6 +66,7 @@ JUDGMENT_SYSTEM = """你是依 Vincent 商用課程 ROIC 框架（Economics × D
 - 能不能說「現況接近景氣高點」，只看輸入裡「目前營業利益率相對估計高點」那一行：明顯低於就不可以說現況在高點；已達或超過時，要說明這是依估計的高點得出，仍屬估計。不可以只因為 ROIC 和某個情境 ROIC 數字相近就說現況是景氣高點。輸入說高點情境已改取目前營業利益率時，只能說現況已是估計中的高檔，不可以寫成現況之外還有高點空間。
 - 標示為「估計」的數字要在文字裡視為估計，不可當成確定的事實。
 - 沒有現金流資料，不要推測現金流的數值或品質。
+- 輸入若附「最新單季年化」，它只是把最近一季的單季放大四倍，沒考慮季節性，不代表未來；可以用它說明公司成長加速或放緩（高於四季合計代表最新一季比過去一年平均更好），但不要當成預測。
 - Economics：ROIC 與 spread 代表什麼、高低的可能來源。Duration：高報酬能撐多久、再投資空間。Governance：資本配置與利益結構，只寫你有把握的部分。
 - company_type 只能是：long_term_compounder（ROIC 長期明顯高於資金成本且有高報酬再投資）、cyclical_value（ROIC 接近資金成本、隨景氣波動）、value_trap（估值低但內在價值在下降）。company_type_note 說明該型態應該看什麼。
 - blind_spots 只列你確實發現的疑點（例如 ROIC 可能被景氣高點墊高、資本結構造成的錯覺），沒有就留空。
@@ -327,6 +328,11 @@ def _judgment_prompt(card: StockCard, company: CompanyData) -> str:
         f"- 本益比 {_ratio(numbers.pe_annualized)}、股價淨值比 {_ratio(numbers.pb)}",
         f"- 現價隱含的 NOPAT 是目前的 {_ratio(numbers.required_vs_current_x)} 倍",
     ]
+    if numbers.roic_run_rate is not None and numbers.roic is not None:
+        lines.append(
+            f"- ROIC 兩種算法：四季合計 {_pct(numbers.roic)}、最新單季年化 {_pct(numbers.roic_run_rate)}"
+            f"（最新單季年化 NOPAT {_yi(numbers.nopat_run_rate, unit)}，四季合計 {_yi(numbers.nopat_annualized, unit)}）"
+        )
     if numbers.scenario_roic:
         names = {"trough": "谷底", "mid": "中位", "peak": "高點"}
         scenarios = "、".join(f"{names.get(k, k)} {v:.1%}" for k, v in numbers.scenario_roic.items())

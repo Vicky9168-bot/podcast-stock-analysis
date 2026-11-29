@@ -238,6 +238,8 @@ def _build_financials(
         shares_m=shares / 1e6,
         interest_debt=debt * USD_TO_YI,
         cash=cash * USD_TO_YI,
+        latest_quarter_revenue=_number(rows[0], "revenue") * USD_TO_YI,
+        latest_quarter_operating_income=_number(rows[0], "operatingIncome") * USD_TO_YI,
     )
 
 

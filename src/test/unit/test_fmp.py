@@ -37,6 +37,13 @@ def test_a_covered_company_comes_back_with_trailing_four_quarters():
     assert company.unavailable_reason is None
 
 
+def test_the_newest_quarter_is_kept_apart_for_the_run_rate():
+    f = make_fmp()[0].get_company("NVDA").financials
+    newest = quarters("NVDA")[0]
+    assert f.latest_quarter_revenue == pytest.approx(newest["revenue"] / YI)
+    assert f.latest_quarter_operating_income == pytest.approx(newest["operatingIncome"] / YI)
+
+
 def test_the_balance_sheet_gives_official_debt_and_cash():
     f = make_fmp()[0].get_company("NVDA").financials
     assert f.equity_total == pytest.approx(2666.66)  # 266,666 million USD

@@ -41,6 +41,14 @@ def test_listed_company_figures_are_the_trailing_four_quarters_in_yi():
     assert company.period_label == "2026-09-30 止最近四季"
 
 
+def test_the_latest_quarter_is_kept_apart_for_the_run_rate():
+    f = provider()[0].get_company("2330").financials
+    income = load("income_2330")["data"]
+    assert f.latest_quarter_revenue == pytest.approx(sum_of(income, "Revenue", ["2026-09-30"]) / YI)
+    assert f.latest_quarter_operating_income == pytest.approx(sum_of(income, "OperatingIncome", ["2026-09-30"]) / YI)
+    assert f.latest_quarter_operating_income * 4 > f.operating_income  # a growing company: the run rate is above the year
+
+
 def test_debt_is_the_four_interest_bearing_lines_and_cash_is_cash_and_equivalents():
     f = provider()[0].get_company("2330").financials
     assert f.interest_debt == pytest.approx((770315125000 + 48065708000 + 213198411000) / YI)  # no short-term loans

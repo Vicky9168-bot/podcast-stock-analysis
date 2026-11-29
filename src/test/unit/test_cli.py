@@ -378,6 +378,21 @@ def test_a_raised_peak_scenario_is_explained_on_the_card():
     assert "改取現況" not in format_card(ready_card())
 
 
+def test_both_ways_of_counting_roic_are_printed_side_by_side():
+    payload = ready_card().model_dump()
+    payload["numbers"].update({"roic_run_rate": 0.637, "nopat_run_rate": 29300.0, "estimated_fields": ["wacc"]})
+    text = format_card(StockCard.model_validate(payload))
+    assert "ROIC 兩種算法：四季合計 54.6%（稅後營業利益 25,476 億）／最新單季年化 63.7%（29,300 億）" in text
+    assert "最新單季年化" not in format_card(ready_card())
+
+
+def test_the_run_rate_is_marked_as_an_estimate_when_it_rests_on_estimated_debt_and_cash():
+    payload = ready_card().model_dump()
+    payload["numbers"].update({"roic_run_rate": 0.637, "nopat_run_rate": 29300.0, "estimated_fields": ["roic", "roic_run_rate"]})
+    text = format_card(StockCard.model_validate(payload))
+    assert "四季合計 54.6%（估）" in text and "最新單季年化 63.7%（估）" in text
+
+
 def test_default_builder_adds_finmind_only_with_a_token(tmp_path):
     with_token = default_builder(Settings(anthropic_api_key="sk-ant-test", finmind_api_token="fm-token", output_dir=tmp_path))
     without = default_builder(Settings(anthropic_api_key="sk-ant-test", output_dir=tmp_path))
