@@ -75,10 +75,12 @@ class CompanyData(BaseModel):
     code: str
     name: str
     industry: str
+    currency: Literal["TWD", "USD"] = "TWD"
     price: float | None = None
     price_date: date | None = None
     financials: Financials | None = None
     fiscal_year_roc: int | None = None
+    period_label: str | None = None  # which filing period the figures cover, when not a ROC year
     # Why ``financials`` is missing (financial industry, not in the dataset, incomplete fields).
     unavailable_reason: str | None = None
 

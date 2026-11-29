@@ -75,3 +75,11 @@ def test_api_key_is_hidden_in_repr(tmp_path):
     settings = load_settings(env_path=env, environ={})
     assert KEY not in repr(settings)
     assert KEY not in str(settings)
+
+
+def test_fmp_key_is_optional_and_hidden(tmp_path):
+    without = load_settings(env_path=write_env(tmp_path, f"ANTHROPIC_API_KEY={KEY}\n"), environ={})
+    assert without.fmp_api_key.get_secret_value() == ""  # US stocks simply stay unsupported
+    with_key = load_settings(env_path=write_env(tmp_path, f"ANTHROPIC_API_KEY={KEY}\nFMP_API_KEY=fmp-secret\n"), environ={})
+    assert with_key.fmp_api_key.get_secret_value() == "fmp-secret"
+    assert "fmp-secret" not in repr(with_key)

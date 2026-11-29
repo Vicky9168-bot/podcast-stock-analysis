@@ -13,16 +13,15 @@ DEFAULT_TAX_RATE = 0.2  # used when the filing has no usable tax rate
 DEFAULT_WACC = 0.08  # used when no estimate is given
 DEFAULT_GROWTH = 0.03  # perpetual growth behind "what NOPAT does the price imply"
 
-# CardNumbers fields that change when Estimates are supplied.
-_ESTIMATE_DEPENDENT = (
-    "enterprise_value",
-    "invested_capital",
-    "roic",
-    "wacc",
-    "spread",
-    "scenario_roic",
-    "required_nopat",
-    "required_vs_current_x",
+# CardNumbers fields that depend on an estimate. Debt and cash feed the first three; the cost of
+# capital and the scenario margins feed the rest. When the filing reports debt and cash itself,
+# the first three are official figures and are not labelled as estimates.
+_DEBT_CASH_DEPENDENT = ("enterprise_value", "invested_capital", "roic")
+_WACC_DEPENDENT = ("wacc", "spread", "required_nopat", "required_vs_current_x")
+_SCENARIO_DEPENDENT = ("scenario_roic",)
+_FIELD_ORDER = (
+    "enterprise_value", "invested_capital", "roic", "wacc", "spread", "scenario_roic",
+    "required_nopat", "required_vs_current_x",
 )
 
 
@@ -40,6 +39,10 @@ class Financials(BaseModel):
     eps_ytd: float | None = None
     bvps: float | None = None
     shares_m: float = Field(gt=0)  # outstanding shares, in millions
+    # Reported by the filing source when it has them (US filings do, the Taiwan exchange data does
+    # not). Both must be present to be used; otherwise the estimates stand in.
+    interest_debt: float | None = None
+    cash: float | None = None
 
 
 def compute_card_numbers(
@@ -47,8 +50,13 @@ def compute_card_numbers(
     price: float,
     estimates: Estimates | None = None,
     growth: float = DEFAULT_GROWTH,
+    currency: str = "TWD",
 ) -> CardNumbers:
-    """Compute ROIC, spread and valuation. Without estimates, debt and cash count as zero."""
+    """Compute ROIC, spread and valuation.
+
+    Debt and cash come from the filing when it reports them, else from the estimates, else count
+    as zero (and the numbers are marked incomplete).
+    """
     if price <= 0:
         raise ValueError("price must be positive")
 
@@ -56,8 +64,12 @@ def compute_card_numbers(
     tax_rate = financials.tax_rate if financials.tax_rate is not None else DEFAULT_TAX_RATE
     nopat = financials.operating_income * (1 - tax_rate) * 4 / quarters
 
-    debt = estimates.interest_debt if estimates else 0.0
-    cash = estimates.cash if estimates else 0.0
+    reported = financials.interest_debt is not None and financials.cash is not None
+    if reported:
+        debt, cash = financials.interest_debt, financials.cash
+    else:
+        debt = estimates.interest_debt if estimates else 0.0
+        cash = estimates.cash if estimates else 0.0
     wacc = estimates.wacc if estimates else DEFAULT_WACC
 
     capital = financials.equity_total + debt - cash
@@ -84,6 +96,7 @@ def compute_card_numbers(
     pb = price / financials.bvps if financials.bvps else None
 
     numbers = {
+        "currency": currency,
         "price": price,
         "market_cap": market_cap,
         "enterprise_value": enterprise_value,
@@ -92,15 +105,26 @@ def compute_card_numbers(
         "pb": pb,
         "nopat_annualized": nopat,
         "invested_capital": capital,
+        "interest_debt": debt,
+        "cash": cash,
         "roic": roic,
         "wacc": wacc,
         "spread": spread,
         "scenario_roic": scenario_roic,
         "required_nopat": required_nopat,
         "required_vs_current_x": required_nopat / nopat if nopat > 0 else None,
-        "incomplete": estimates is None,
+        "incomplete": estimates is None and not reported,
     }
+    estimated: set[str] = set()
     if estimates:
+        estimated = set(_WACC_DEPENDENT + _SCENARIO_DEPENDENT)
+        if not reported:
+            estimated |= set(_DEBT_CASH_DEPENDENT)
+    elif reported:
+        estimated = set(_WACC_DEPENDENT)  # the cost of capital is an assumed default, not a filing figure
+    if estimated:
         numbers["uses_estimates"] = True
-        numbers["estimated_fields"] = [name for name in _ESTIMATE_DEPENDENT if numbers[name] not in (None, {})]
+        numbers["estimated_fields"] = [
+            name for name in _FIELD_ORDER if name in estimated and numbers[name] not in (None, {})
+        ]
     return CardNumbers(**numbers)

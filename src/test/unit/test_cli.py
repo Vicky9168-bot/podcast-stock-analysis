@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from cli.analyze import cost_of, format_card, format_cost, main
+from cli.analyze import cost_of, default_builder, format_card, format_cost, main
 from core.config import ConfigError, Settings
 from core.structured_output import ClaudeRequestError
 from models.analysis_data import MentionedStock
@@ -320,6 +320,38 @@ def test_the_estimates_behind_roic_are_printed_so_they_can_be_checked():
     assert "有息負債 1,200　現金 18,000　資金成本 8.5%" in text
     assert "營業利益率 谷底 30.0%／中位 40.0%／高點 50.0%" in text
     assert "Claude 的估計" not in format_card(ready_card())  # nothing to show when no estimates were made
+
+
+def us_card(**numbers):
+    payload = ready_card().model_dump()
+    payload["mention"] = {"name": "輝達", "ticker": "NVDA", "market": "us", "sentiment": "bullish"}
+    payload["numbers"].update(
+        {"currency": "USD", "interest_debt": 381.0, "cash": 977.0, "estimated_fields": ["wacc", "spread", "scenario_roic"],
+         "market_cap": 36268.0, **numbers}
+    )
+    payload["estimates"] = {"interest_debt": 1.0, "cash": 1.0, "wacc": 0.09, "scenario_opm": {"trough": 0.3, "mid": 0.5, "peak": 0.6}}
+    return StockCard.model_validate(payload)
+
+
+def test_a_us_card_uses_us_dollars_and_shows_the_official_debt_and_cash():
+    text = format_card(us_card())
+    assert "■ 輝達 NVDA（美股）" in text
+    assert "市值 36,268 億美元" in text
+    assert "官方數字：有息負債 381、現金 977（億美元，含租賃）" in text
+    assert "Claude 的估計（比率）：資金成本 9.0%" in text
+    assert "營業利益率 谷底 30.0%／中位 50.0%／高點 60.0%" in text
+    assert "有息負債 1" not in text  # Claude's unused guess for debt is not shown
+
+
+def test_a_taiwan_card_still_says_yi_without_a_currency_name():
+    assert "市值 565,326 億　" in format_card(ready_card())
+
+
+def test_the_us_provider_is_wired_only_when_a_key_is_set(tmp_path):
+    with_key = default_builder(Settings(anthropic_api_key="sk-ant-test", fmp_api_key="fmp-key", output_dir=tmp_path))
+    without = default_builder(Settings(anthropic_api_key="sk-ant-test", output_dir=tmp_path))
+    assert with_key._us_provider is not None
+    assert without._us_provider is None
 
 
 def test_only_estimated_figures_carry_the_estimate_mark():

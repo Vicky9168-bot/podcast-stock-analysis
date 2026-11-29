@@ -30,6 +30,7 @@ from core.stock_finder import StockFinder, create_stock_finder  # noqa: E402
 from core.structured_output import ClaudeRequestError  # noqa: E402
 from models.stock_card_data import StockCard  # noqa: E402
 from models.transcript_data import format_timestamp  # noqa: E402
+from providers.fmp import FmpProvider
 from providers.twse import TwseProvider  # noqa: E402
 from services.youtube_service import YoutubeError, YoutubeService  # noqa: E402
 
@@ -184,7 +185,10 @@ def print_saved(saved: dict, out: TextIO) -> None:
 
 
 def default_builder(settings: Settings) -> CardBuilder:
-    return create_card_builder(settings, TwseProvider(cache_dir=settings.output_dir / CACHE_DIR))
+    cache_dir = settings.output_dir / CACHE_DIR
+    key = settings.fmp_api_key.get_secret_value()
+    us_provider = FmpProvider(key, cache_dir=cache_dir) if key else None  # no key: US stays unsupported
+    return create_card_builder(settings, TwseProvider(cache_dir=cache_dir), us_provider)
 
 
 # ---------------------------------------------------------------- cost
@@ -241,13 +245,15 @@ def format_card(card: StockCard) -> str:
         return "\n".join(lines)
 
     estimated = set(numbers.estimated_fields)
+    unit = "億美元" if numbers.currency == "USD" else "億"
+    money = "億美元" if numbers.currency == "USD" else "億元"
     tag = lambda field: "（估）" if field in estimated else ""  # noqa: E731
     lines.append(
         f"  股價 {numbers.price:,.2f}　ROIC {_pct(numbers.roic)}{tag('roic')}　"
         f"資金成本 {_pct(numbers.wacc)}{tag('wacc')}　差距 {_pct(numbers.spread, signed=True)}{tag('spread')}"
     )
     lines.append(
-        f"  市值 {numbers.market_cap:,.0f} 億　本益比 {_ratio(numbers.pe_annualized)}　股價淨值比 {_ratio(numbers.pb)}　"
+        f"  市值 {numbers.market_cap:,.0f} {unit}　本益比 {_ratio(numbers.pe_annualized)}　股價淨值比 {_ratio(numbers.pb)}　"
         "現金流 資料不足"
     )
     if numbers.scenario_roic:
@@ -256,8 +262,12 @@ def format_card(card: StockCard) -> str:
     if card.estimates:
         given = card.estimates
         margins = given.scenario_opm
+        reported = numbers.interest_debt is not None and "invested_capital" not in estimated
+        if reported:
+            lines.append(f"  官方數字：有息負債 {numbers.interest_debt:,.0f}、現金 {numbers.cash:,.0f}（{money}，含租賃）")
+        guess = "" if reported else f"有息負債 {given.interest_debt:,.0f}　現金 {given.cash:,.0f}　"
         lines.append(
-            f"  Claude 的估計（億元／比率）：有息負債 {given.interest_debt:,.0f}　現金 {given.cash:,.0f}　"
+            f"  Claude 的估計（{'比率' if reported else f'{money}／比率'}）：{guess}"
             f"資金成本 {_pct(given.wacc)}　營業利益率 谷底 {_pct(margins.trough)}／中位 {_pct(margins.mid)}／高點 {_pct(margins.peak)}"
         )
     if numbers.incomplete:

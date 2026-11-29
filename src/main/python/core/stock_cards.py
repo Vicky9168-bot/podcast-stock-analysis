@@ -1,5 +1,9 @@
 """Builds the stock cards for one episode (listed Taiwan stocks first, see design doc 6).
 
+US stocks are handled when an ``FmpProvider`` is given: their ticker is looked up directly and
+their filings report debt and cash, so only the cost of capital and the scenario margins are
+estimated. Without that provider US stocks stay "unsupported".
+
 For every mentioned stock: match the name to a listed company, fetch its filing and price, ask
 Claude once for the fields the exchange lacks, compute the numbers in ``core.roic``, then ask
 Claude for a written judgment per stock. Cards are reported as each phase finishes, so a page can
@@ -16,6 +20,7 @@ from core.roic import compute_card_numbers
 from core.structured_output import ClaudeRequestError, StructuredRequester
 from models.analysis_data import MentionedStock
 from models.stock_card_data import CardNumbers, EstimateBatch, Estimates, Judgment, StockCard
+from providers.fmp import FmpError, FmpProvider
 from providers.twse import CompanyData, TwseError, TwseProvider
 
 ESTIMATE_MAX_TOKENS = 4000
@@ -29,15 +34,17 @@ NOTE_UNSUPPORTED = {
     "other": "外國公司（非台股、美股）的 ROIC 尚未支援",  # never looked up among Taiwan listings: names can collide
 }
 NOTE_EXCHANGE_DOWN = "證交所資料暫時無法取得，稍後再試"
+NOTE_US_DOWN = "美股資料（FMP）暫時無法取得，稍後再試"
+NOTE_NO_TICKER = "沒有股票代號，無法查美股財報，只顯示節目脈絡"
 NOTE_NO_PRICE = "證交所沒有這檔的最新收盤價"
 NOTE_NO_ESTIMATES = "沒有取得估計值，ROIC 以權益計算，標為不完整"
 NOTE_JUDGMENT_FAILED = "判斷文字產生失敗，只顯示數字"
 
-ESTIMATE_SYSTEM = """你是台股財務分析助手。官方財報沒有有息負債、現金、資金成本與景氣情境的利潤率，需要你依公開資訊合理估計。
+ESTIMATE_SYSTEM = """你是台股與美股財務分析助手。官方財報沒有有息負債、現金、資金成本與景氣情境的利潤率，需要你依公開資訊合理估計。
 
 規則：
 - 每一家公司都要回覆一組估計，code 必須與輸入的代號完全相同，不可漏、不可多。
-- interest_debt（有息負債，含短長期借款與公司債）與 cash（現金及約當現金、短期投資），單位是億元，不能為負。
+- interest_debt（有息負債，含短長期借款與公司債）與 cash（現金及約當現金、短期投資），單位依輸入：台股是億元，美股是億美元，不能為負。輸入已附官方有息負債與現金的公司，這兩欄直接填輸入的數字。
 - wacc 是加權平均資金成本，用小數表示（0.08 代表 8%）。
 - scenario_opm 是營業利益率（小數）：trough 是景氣谷底年，mid 是景氣中位年，peak 是景氣高點年。
 - 這些都是估計值，網頁上會標示「估計」。不確定時給出保守、合理的數字，不要拒絕回答。
@@ -69,6 +76,7 @@ class _Run:
     cards: list[StockCard]
     companies: dict[int, CompanyData]
     exchange_down: bool = False
+    us_down: bool = False
 
 
 class CardBuilder:
@@ -77,8 +85,10 @@ class CardBuilder:
         provider: TwseProvider,
         estimate_requester: StructuredRequester,
         judgment_requester: StructuredRequester,
+        us_provider: FmpProvider | None = None,
     ):
         self._provider = provider
+        self._us_provider = us_provider
         self._estimate_requester = estimate_requester
         self._judgment_requester = judgment_requester
 
@@ -119,6 +129,8 @@ class CardBuilder:
 
     # ------------------------------------------------------------------ phase 1: match and fetch
     def _classify(self, mention: MentionedStock, run: _Run) -> tuple[StockCard, CompanyData | None]:
+        if mention.market == "us" and self._us_provider is not None:
+            return self._classify_us(mention, run)
         if mention.market in NOTE_UNSUPPORTED:
             return StockCard(mention=mention, status="unsupported", note=NOTE_UNSUPPORTED[mention.market]), None
         if run.exchange_down:
@@ -147,6 +159,25 @@ class CardBuilder:
         resolved = mention.model_copy(update={"ticker": company.code, "market": "tw_listed"})
         return StockCard(mention=resolved, status="pending"), company
 
+    def _classify_us(self, mention: MentionedStock, run: _Run) -> tuple[StockCard, CompanyData | None]:
+        symbol = (mention.ticker or "").strip()
+        if not symbol:
+            return StockCard(mention=mention, status="context_only", note=NOTE_NO_TICKER), None
+        if run.us_down:
+            return StockCard(mention=mention, status="insufficient_data", note=NOTE_US_DOWN), None
+        try:
+            company = self._us_provider.get_company(symbol)
+        except FmpError:
+            run.us_down = True  # do not retry the service for every remaining stock
+            return StockCard(mention=mention, status="insufficient_data", note=NOTE_US_DOWN), None
+        if company.financials is None:
+            return StockCard(mention=mention, status="insufficient_data", note=_clip(company.unavailable_reason)), None
+        if company.price is None:
+            return StockCard(mention=mention, status="insufficient_data", note=NOTE_NO_PRICE), None
+        # Name the company the ticker was matched to, so a ticker Claude got wrong is visible on the card.
+        note = f"資料來源公司：{company.name}（{company.code}）"
+        return StockCard(mention=mention, status="pending", note=note), company
+
     # ------------------------------------------------------------------ phase 2: estimates and numbers
     def _estimate(self, companies: dict[int, CompanyData]) -> dict[str, Estimates]:
         """One Claude call for every company of the episode. Empty when the call fails."""
@@ -165,7 +196,7 @@ class CardBuilder:
     @staticmethod
     def _with_numbers(card: StockCard, company: CompanyData, estimates: Estimates | None) -> StockCard:
         try:
-            numbers = compute_card_numbers(company.financials, company.price, estimates)
+            numbers = compute_card_numbers(company.financials, company.price, estimates, currency=company.currency)
         except ValueError:
             return card.model_copy(update={"status": "insufficient_data", "note": "財報數字無法計算"})
         update: dict = {"numbers": numbers, "estimates": estimates}
@@ -185,30 +216,46 @@ class CardBuilder:
         return card.model_copy(update={"status": "ready", "judgment": judgment})
 
 
-def create_card_builder(settings: Settings, provider: TwseProvider) -> CardBuilder:
+def create_card_builder(
+    settings: Settings, provider: TwseProvider, us_provider: FmpProvider | None = None
+) -> CardBuilder:
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key.get_secret_value())
     model = settings.claude_model
     return CardBuilder(
         provider,
         StructuredRequester(client, model, ESTIMATE_MAX_TOKENS, EFFORT, error_cls=CardError),
         StructuredRequester(client, model, JUDGMENT_MAX_TOKENS, EFFORT, error_cls=CardError),
+        us_provider,
     )
 
 
 def _describe_company(company: CompanyData) -> str:
     f = company.financials
+    unit = _unit(company.currency)
+    shares = f"流通股數 {f.shares_m:,.0f} 百萬股"
+    if company.currency == "USD":
+        return (
+            f"代號 {company.code} {company.name}（美股，產業別 {company.industry}，金額單位{unit}）\n"
+            f"- {company.period_label}：營收 {_yi(f.revenue, unit)}、營業利益 {_yi(f.operating_income, unit)}、"
+            f"稅率 {_pct(f.tax_rate)}\n"
+            f"- 權益總計 {_yi(f.equity_total, unit)}（含非控制權益 {_yi(f.nci, unit)}）\n"
+            f"- 官方有息負債（含租賃）{_yi(f.interest_debt, unit)}、現金及短期投資 {_yi(f.cash, unit)}"
+            "（財報數字，不必估計）\n"
+            f"- 股價 {company.price:,.2f}、{shares}"
+        )
     price_date = company.price_date.isoformat() if company.price_date else "日期不明"
     return (
         f"代號 {company.code} {company.name}（產業別 {company.industry}）\n"
         f"- 累計 {f.quarter} 季（民國 {company.fiscal_year_roc} 年）：營收 {_yi(f.revenue)}、"
         f"營業利益 {_yi(f.operating_income)}、稅率 {_pct(f.tax_rate)}\n"
         f"- 權益總計 {_yi(f.equity_total)}（含非控制權益 {_yi(f.nci)}）\n"
-        f"- 股價 {company.price:,.2f}（{price_date}）、流通股數 {f.shares_m:,.0f} 百萬股"
+        f"- 股價 {company.price:,.2f}（{price_date}）、{shares}"
     )
 
 
 def _judgment_prompt(card: StockCard, company: CompanyData) -> str:
     mention, numbers = card.mention, card.numbers
+    unit = _unit(numbers.currency)
     lines = [
         f"公司：{company.code} {company.name}",
         f"主持人這集對它的看法：{_SENTIMENT[mention.sentiment]}",
@@ -217,10 +264,10 @@ def _judgment_prompt(card: StockCard, company: CompanyData) -> str:
         lines.append(f"節目原文：{mention.quote}")
     lines += [
         "",
-        "程式算好的數字（單位億元，比率為百分比）：",
+        f"程式算好的數字（單位{_unit(numbers.currency)}，比率為百分比）：",
         f"- ROIC {_pct(numbers.roic)}、資金成本 WACC {_pct(numbers.wacc)}、spread {_pct(numbers.spread)}",
-        f"- NOPAT（年化）{_yi(numbers.nopat_annualized)}、投入資本 {_yi(numbers.invested_capital)}",
-        f"- 市值 {_yi(numbers.market_cap)}、企業價值 {_yi(numbers.enterprise_value)}",
+        f"- NOPAT（年化）{_yi(numbers.nopat_annualized, unit)}、投入資本 {_yi(numbers.invested_capital, unit)}",
+        f"- 市值 {_yi(numbers.market_cap, unit)}、企業價值 {_yi(numbers.enterprise_value, unit)}",
         f"- 本益比 {_ratio(numbers.pe_annualized)}、股價淨值比 {_ratio(numbers.pb)}",
         f"- 現價隱含的 NOPAT 是目前的 {_ratio(numbers.required_vs_current_x)} 倍",
     ]
@@ -238,8 +285,12 @@ def _judgment_prompt(card: StockCard, company: CompanyData) -> str:
 _SENTIMENT = {"bullish": "看多", "bearish": "看空", "neutral": "沒有明確表態"}
 
 
-def _yi(value: float) -> str:
-    return f"{value:,.0f} 億"
+def _unit(currency: str) -> str:
+    return "億美元" if currency == "USD" else "億"
+
+
+def _yi(value: float, unit: str = "億") -> str:
+    return f"{value:,.0f} {unit}"
 
 
 def _pct(value: float | None) -> str:

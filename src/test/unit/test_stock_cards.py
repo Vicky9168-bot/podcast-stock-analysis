@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+from fmp_fakes import make_fmp
 from twse_fakes import basic_row, load_rows, make_provider
 
 import core.stock_cards as cards_module
@@ -18,6 +19,7 @@ from core.stock_cards import (
 from core.structured_output import StructuredRequester
 from models.analysis_data import MentionedStock
 from models.stock_card_data import CompanyEstimate, EstimateBatch, Estimates, Judgment
+from providers.fmp import REASON_ADR, REASON_FINANCIAL as REASON_US_FINANCIAL, REASON_NOT_COVERED, FmpError
 from providers.twse import REASON_FINANCIAL, TwseProvider
 
 
@@ -77,10 +79,10 @@ class FakeClaude:
         return [call for call in self.calls if call["output_format"] is output_format]
 
 
-def make_builder(provider, claude):
+def make_builder(provider, claude, us_provider=None):
     estimate = StructuredRequester(claude, "m", 100, "low", error_cls=CardError)
     judge = StructuredRequester(claude, "m", 100, "low", error_cls=CardError)
-    return CardBuilder(provider, estimate, judge)
+    return CardBuilder(provider, estimate, judge, us_provider)
 
 
 def mention(name, **kwargs):
@@ -341,3 +343,106 @@ def test_create_card_builder_uses_settings(monkeypatch):
     builder = create_card_builder(settings, provider)
     assert captured == {"api_key": "sk-ant-test"}
     assert isinstance(builder, CardBuilder)
+
+
+# ---------------------------------------------------------------- US stocks (FMP)
+def us_claude(*codes):
+    return FakeClaude([reply(batch_for(*codes))], [reply(judgment())] * len(codes))
+
+
+def test_a_us_stock_becomes_a_ready_card_in_us_dollars_with_official_debt_and_cash():
+    provider, _ = make_provider()
+    fmp, _ = make_fmp()
+    claude = us_claude("NVDA")
+    card = make_builder(provider, claude, fmp).build_cards([mention("輝達", ticker="NVDA", market="us")])[0]
+    numbers = card.numbers
+    assert card.status == "ready"
+    assert numbers.currency == "USD"
+    assert (numbers.interest_debt, numbers.cash) == (pytest.approx(381.48), pytest.approx(977.31))
+    assert numbers.invested_capital == pytest.approx(2666.66 + 381.48 - 977.31)
+    assert "invested_capital" not in numbers.estimated_fields  # official, not estimated
+    assert {"wacc", "spread", "scenario_roic"} <= set(numbers.estimated_fields)
+    assert card.mention.market == "us" and card.mention.ticker == "NVDA"
+    assert "NVIDIA Corporation" in card.note  # so a wrong ticker is visible on the card
+
+
+def test_the_estimate_prompt_gives_us_figures_in_us_dollars_and_says_the_debt_is_official():
+    provider, _ = make_provider()
+    fmp, _ = make_fmp()
+    claude = us_claude("NVDA")
+    make_builder(provider, claude, fmp).build_cards([mention("輝達", ticker="NVDA", market="us")])
+    prompt = claude.calls_for(EstimateBatch)[0]["messages"][0]["content"]
+    assert "億美元" in prompt and "NVIDIA Corporation" in prompt
+    assert "官方" in prompt and "381" in prompt  # official debt is shown, so Claude need not guess it
+    assert "億美元" in claude.calls_for(Judgment)[0]["messages"][0]["content"]
+
+
+def test_a_taiwan_and_a_us_stock_share_one_estimate_call():
+    provider, _ = make_provider()
+    fmp, _ = make_fmp()
+    claude = FakeClaude([reply(batch_for("2330", "NVDA"))], [reply(judgment())] * 2)
+    built = make_builder(provider, claude, fmp).build_cards(
+        [mention("台積電", market="tw_listed"), mention("輝達", ticker="NVDA", market="us")]
+    )
+    assert [c.status for c in built] == ["ready", "ready"]
+    assert [c.numbers.currency for c in built] == ["TWD", "USD"]
+    assert len(claude.calls_for(EstimateBatch)) == 1
+
+
+def test_without_an_fmp_provider_us_stocks_stay_unsupported():
+    provider, _ = make_provider()
+    card = make_builder(provider, FakeClaude()).build_cards([mention("輝達", ticker="NVDA", market="us")])[0]
+    assert card.status == "unsupported" and card.note == NOTE_UNSUPPORTED["us"]
+
+
+@pytest.mark.parametrize(
+    "ticker, reason",
+    [("MU", REASON_NOT_COVERED), ("JPM", REASON_US_FINANCIAL), ("TSM", REASON_ADR)],
+)
+def test_a_us_stock_without_usable_filings_says_why_and_costs_nothing(ticker, reason):
+    provider, _ = make_provider()
+    fmp, _ = make_fmp()
+    claude = FakeClaude()
+    card = make_builder(provider, claude, fmp).build_cards([mention("某公司", ticker=ticker, market="us")])[0]
+    assert card.status == "insufficient_data"
+    assert card.note == reason
+    assert claude.calls == []
+
+
+def test_a_us_stock_without_a_ticker_cannot_be_looked_up():
+    provider, _ = make_provider()
+    fmp, fake = make_fmp()
+    card = make_builder(provider, FakeClaude(), fmp).build_cards([mention("SpaceX", market="us")])[0]
+    assert card.status == "context_only"
+    assert "代號" in card.note
+    assert fake.calls == []
+
+
+def test_a_us_data_outage_is_tried_once_not_once_per_stock():
+    provider, _ = make_provider()
+    fmp, fake = make_fmp(error=FmpError("down"), attempts=1)
+    built = make_builder(provider, FakeClaude(), fmp).build_cards(
+        [mention("輝達", ticker="NVDA", market="us"), mention("微軟", ticker="MSFT", market="us")]
+    )
+    assert [c.status for c in built] == ["insufficient_data"] * 2
+    assert "美股資料" in built[0].note
+    assert len(fake.calls) == 1
+
+
+def test_a_us_outage_does_not_stop_taiwan_stocks():
+    provider, _ = make_provider()
+    fmp, _ = make_fmp(error=FmpError("down"), attempts=1)
+    claude = FakeClaude([reply(batch_for("2330"))], [reply(judgment())])
+    built = make_builder(provider, claude, fmp).build_cards(
+        [mention("輝達", ticker="NVDA", market="us"), mention("台積電", market="tw_listed")]
+    )
+    assert [c.status for c in built] == ["insufficient_data", "ready"]
+
+
+def test_create_card_builder_wires_the_us_provider(monkeypatch):
+    monkeypatch.setattr(cards_module.anthropic, "Anthropic", lambda **kwargs: FakeClaude())
+    provider, _ = make_provider()
+    fmp, _ = make_fmp()
+    settings = Settings(anthropic_api_key="sk-ant-test")
+    assert create_card_builder(settings, provider, fmp)._us_provider is fmp
+    assert create_card_builder(settings, provider)._us_provider is None

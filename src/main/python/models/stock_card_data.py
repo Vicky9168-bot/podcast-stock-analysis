@@ -57,6 +57,7 @@ class EstimateBatch(_Base):
 class CardNumbers(_Base):
     """Numbers computed by the program. Claude never computes these."""
 
+    currency: Literal["TWD", "USD"] = "TWD"  # amounts below are 億 of this currency
     price: float = Field(gt=0)
     market_cap: float = Field(ge=0)
     enterprise_value: float
@@ -65,6 +66,8 @@ class CardNumbers(_Base):
     pb: float | None = None
     nopat_annualized: float
     invested_capital: float
+    interest_debt: float | None = None  # the debt and cash that went into the numbers, reported or estimated
+    cash: float | None = None
     roic: float | None = None
     wacc: float
     spread: float | None = None

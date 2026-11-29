@@ -23,6 +23,7 @@ class Settings(BaseModel):
 
     anthropic_api_key: SecretStr = SecretStr("")
     claude_model: str = Field(default="claude-sonnet-5-5", min_length=1)
+    fmp_api_key: SecretStr = SecretStr("")  # optional: without it US stocks stay unsupported
     whisper_model: WhisperModel = "medium"
     output_dir: Path = PROJECT_ROOT / "output"
 
@@ -45,6 +46,7 @@ def load_settings(
     raw = {
         "anthropic_api_key": values.get("ANTHROPIC_API_KEY", "").strip(),
         "claude_model": values.get("CLAUDE_MODEL", "").strip(),
+        "fmp_api_key": values.get("FMP_API_KEY", "").strip(),
         "whisper_model": values.get("WHISPER_MODEL", "").strip(),
         "output_dir": values.get("OUTPUT_DIR", "").strip(),
     }

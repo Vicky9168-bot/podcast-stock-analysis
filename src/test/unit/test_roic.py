@@ -196,3 +196,49 @@ def test_provider_dict_with_extra_keys_is_accepted():
     )
     assert fin.nci == 0.0
     assert fin.tax_rate is None
+
+
+# ---------------------------------------------------------------- reported debt and cash (US filings)
+def reported(**overrides):
+    return financials(interest_debt=200.0, cash=100.0, **overrides)
+
+
+def test_reported_debt_and_cash_are_used_instead_of_the_estimates():
+    wrong = estimates(interest_debt=999.0, cash=1.0)
+    n = compute_card_numbers(reported(), price=120.0, estimates=wrong)
+    assert n.invested_capital == pytest.approx(900.0)  # 800 + 200 - 100, same as the estimated case
+    assert n.roic == pytest.approx(0.26666666666666666)
+    assert (n.interest_debt, n.cash) == (200.0, 100.0)
+    assert n.enterprise_value == pytest.approx(750.0)
+
+
+def test_only_what_still_depends_on_estimates_is_labelled():
+    n = compute_card_numbers(reported(), price=120.0, estimates=estimates())
+    assert set(n.estimated_fields) == {"wacc", "spread", "scenario_roic", "required_nopat", "required_vs_current_x"}
+    assert {"roic", "invested_capital", "enterprise_value"}.isdisjoint(n.estimated_fields)
+    assert n.uses_estimates is True and n.incomplete is False
+
+
+def test_reported_debt_and_cash_work_without_any_estimate_but_the_assumed_cost_of_capital_is_labelled():
+    n = compute_card_numbers(reported(), price=120.0)
+    assert n.incomplete is False  # nothing about the balance sheet is missing
+    assert n.roic == pytest.approx(0.26666666666666666)
+    assert n.wacc == 0.08
+    assert set(n.estimated_fields) == {"wacc", "spread", "required_nopat", "required_vs_current_x"}
+    assert n.scenario_roic == {}
+
+
+def test_only_one_of_debt_and_cash_reported_counts_as_not_reported():
+    n = compute_card_numbers(financials(interest_debt=200.0), price=120.0, estimates=estimates())
+    assert n.invested_capital == pytest.approx(900.0)  # the estimates' debt 200 and cash 100 are used
+    assert "invested_capital" in n.estimated_fields
+
+
+def test_estimated_debt_and_cash_are_still_reported_on_the_numbers():
+    n = compute_card_numbers(financials(), price=120.0, estimates=estimates())
+    assert (n.interest_debt, n.cash) == (200.0, 100.0)
+
+
+def test_the_currency_defaults_to_twd_and_can_be_set():
+    assert compute_card_numbers(financials(), price=120.0).currency == "TWD"
+    assert compute_card_numbers(reported(), price=120.0, currency="USD").currency == "USD"
