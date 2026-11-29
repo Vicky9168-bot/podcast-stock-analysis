@@ -29,8 +29,8 @@ def temp_output(tmp_path):
     return tmp_path
 
 
-def settings(model="claude-sonnet-5-5"):
-    return Settings(anthropic_api_key="sk-ant-test", claude_model=model, output_dir=OUTPUT["dir"])
+def settings(model="claude-sonnet-5-5", fmp_key="fmp-test"):
+    return Settings(anthropic_api_key="sk-ant-test", claude_model=model, output_dir=OUTPUT["dir"], fmp_api_key=fmp_key)
 
 
 def info():
@@ -92,6 +92,7 @@ class Run:
     def __init__(self, argv, youtube=None, finder=None, builder=None, load=None):
         self.youtube = youtube or FakeYoutube()
         self.finder = finder or FakeFinder()
+        self.finders_made = 0
         self.builder = builder or FakeBuilder()
         self.built = 0
         self.out, self.err = io.StringIO(), io.StringIO()
@@ -104,11 +105,15 @@ class Run:
             argv,
             load=load or (lambda: settings()),
             youtube_factory=lambda: self.youtube,
-            finder_factory=lambda _s: self.finder,
+            finder_factory=self._make_finder,
             builder_factory=make_builder,
             out=self.out,
             err=self.err,
         )
+
+    def _make_finder(self, _settings):
+        self.finders_made += 1
+        return self.finder
 
     @property
     def printed(self):
@@ -396,3 +401,58 @@ def test_a_partial_card_keeps_its_numbers_and_says_the_judgment_failed():
     assert "ROIC 54.6%" in text
     assert "[判斷文字產生失敗，只顯示數字]" in text
     assert "賺錢能力" not in text
+
+
+# ---------------------------------------------------------------- --stock: look up US tickers directly
+def test_stock_looks_up_the_tickers_without_touching_youtube_or_the_finder():
+    run = Run(["--stock", "AAPL", "MSFT"])
+    assert run.code == 0
+    assert [(m.name, m.ticker, m.market) for m in run.builder.received] == [
+        ("AAPL", "AAPL", "us"), ("MSFT", "MSFT", "us"),
+    ]
+    assert run.youtube.urls == []
+    assert run.finders_made == 0
+
+
+def test_stock_prints_the_cards_and_the_cost_of_building_them_without_saving_anything():
+    run = Run(["--stock", "AAPL"], builder=FakeBuilder(usage={"input_tokens": 1000, "output_tokens": 500}))
+    assert "■ AAPL" in run.printed
+    assert "實際用量：輸入 1,000 + 輸出 500 token" in run.printed
+    assert "US$0.007" in run.printed
+    assert not (OUTPUT["dir"] / "results").exists()
+    assert "已存檔" not in run.printed
+
+
+def test_stock_card_does_not_show_a_host_view_or_repeat_the_ticker():
+    run = Run(["--stock", "AAPL"])
+    assert "主持人" not in run.printed
+    assert "■ AAPL（美股）" in run.printed
+
+
+def test_stock_tickers_are_uppercased_and_repeats_dropped():
+    run = Run(["--stock", "aapl", "AAPL", "msft"])
+    assert [m.ticker for m in run.builder.received] == ["AAPL", "MSFT"]
+
+
+def test_stock_without_an_fmp_key_says_so_and_builds_nothing():
+    run = Run(["--stock", "AAPL"], load=lambda: settings(fmp_key=""))
+    assert run.code == 1
+    assert "FMP_API_KEY" in run.err.getvalue()
+    assert run.built == 0
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [URL, "--stock", "AAPL"],  # a link and tickers together
+        ["--stock"],  # no ticker
+        [],  # nothing to do
+        ["--stock", "AAPL", "--estimate"],
+        ["--stock", "AAPL", "--refresh"],
+        ["--stock", "AAPL;rm"],  # not a ticker
+    ],
+)
+def test_stock_rejects_bad_combinations_before_spending_anything(argv):
+    with pytest.raises(SystemExit) as exc:
+        Run(argv)
+    assert exc.value.code == 2

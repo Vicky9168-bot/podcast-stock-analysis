@@ -3,6 +3,10 @@
     python src/main/python/cli/analyze.py <youtube-link>
     python src/main/python/cli/analyze.py <youtube-link> --estimate
     python src/main/python/cli/analyze.py <youtube-link> --refresh
+    python src/main/python/cli/analyze.py --stock AAPL MSFT
+
+``--stock`` skips YouTube: it looks the US tickers up directly (needs FMP_API_KEY) and has Claude
+fill in the cost of capital and write the judgment text. Nothing is saved for it.
 
 A finished run is saved under output/results/<video id>.json. Running the same video again reads
 that file and spends nothing; ``--refresh`` ignores it and pays for a new run.
@@ -13,6 +17,7 @@ prints what a real run is expected to cost. It never calls the paid parts of the
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime
 from collections.abc import Callable, Sequence
@@ -28,9 +33,10 @@ from core.config import ConfigError, Settings, load_settings  # noqa: E402
 from core.stock_cards import CardBuilder, create_card_builder  # noqa: E402
 from core.stock_finder import StockFinder, create_stock_finder  # noqa: E402
 from core.structured_output import ClaudeRequestError  # noqa: E402
+from models.analysis_data import MentionedStock  # noqa: E402
 from models.stock_card_data import StockCard  # noqa: E402
 from models.transcript_data import format_timestamp  # noqa: E402
-from providers.fmp import FmpProvider
+from providers.fmp import FmpProvider  # noqa: E402
 from providers.twse import TwseProvider  # noqa: E402
 from services.youtube_service import YoutubeError, YoutubeService  # noqa: E402
 
@@ -46,6 +52,8 @@ PRICES = {"claude-sonnet-5-5": (2.00, 10.00), "claude-opus-5-5": (4.00, 20.00), 
 FINDER_OUTPUT_TOKENS = (1_500, 4_000)
 PER_STOCK_COST = (0.02, 0.05)  # one Claude judgment per listed stock, in US$
 ESTIMATE_CALL_COST = (0.01, 0.03)  # the single batched estimate for all listed stocks, in US$
+
+TICKER = re.compile(r"[A-Za-z][A-Za-z0-9.\-]{0,9}")
 
 MARKET = {"tw_listed": "上市", "tw_otc": "上櫃", "us": "美股", "other": "外國"}
 VIEW = {"bullish": "看多", "bearish": "看空", "neutral": "沒有明確表態"}
@@ -72,16 +80,25 @@ def main(
 ) -> int:
     out, err = out or sys.stdout, err or sys.stderr
     parser = argparse.ArgumentParser(description="ROIC cards for the stocks a YouTube episode discusses.")
-    parser.add_argument("url", help="YouTube video link")
+    parser.add_argument("url", nargs="?", help="YouTube video link")
+    parser.add_argument("--stock", nargs="+", metavar="TICKER", help="look up US tickers directly, e.g. AAPL MSFT")
     parser.add_argument("--estimate", action="store_true", help="only count tokens and print the expected cost")
     parser.add_argument("--refresh", action="store_true", help="ignore the saved result and run (and pay) again")
     args = parser.parse_args(argv)
+    if (args.url is None) == (args.stock is None):
+        parser.error("give either a YouTube link or --stock with tickers")
+    if args.stock and (args.estimate or args.refresh):
+        parser.error("--estimate and --refresh only apply to a YouTube link")
+    if args.stock and not all(TICKER.fullmatch(symbol) for symbol in args.stock):
+        parser.error("--stock takes plain US tickers such as AAPL or BRK.B")
 
     try:
         settings = load()
     except ConfigError as exc:
         print(f"Cannot start: {exc}", file=err)
         return 1
+    if args.stock:
+        return run_stocks(args.stock, settings, builder_factory or default_builder, out, err)
 
     youtube = youtube_factory()
     try:
@@ -131,6 +148,27 @@ def main(
     path = save_result(results_dir, info.video_id, settings.claude_model, caption_line, usage, cards, err)
     if path:
         print(f"已存檔：{path}（同一部影片再跑會直接讀檔；要重算請加 --refresh）", file=out)
+    return 0
+
+
+def run_stocks(
+    symbols: list[str], settings: Settings, builder_factory: Callable[[Settings], CardBuilder], out: TextIO, err: TextIO
+) -> int:
+    if not settings.fmp_api_key.get_secret_value():
+        print("查美股需要 FMP 的 API key，請在 .env 設定 FMP_API_KEY。", file=err)
+        return 1
+    tickers = list(dict.fromkeys(symbol.upper() for symbol in symbols))
+    mentions = [MentionedStock(name=ticker, ticker=ticker, market="us") for ticker in tickers]
+    builder = builder_factory(settings)
+    print("抓財報並做 ROIC 卡片…", file=err)
+    try:
+        cards = builder.build_cards(mentions)
+    except ClaudeRequestError as exc:
+        print(f"失敗：{exc}", file=err)
+        return 1
+    for card in cards:
+        print("\n" + format_card(card, from_episode=False), file=out)
+    print("\n" + format_cost(settings.claude_model, builder.total_usage), file=out)
     return 0
 
 
@@ -227,14 +265,16 @@ def format_cost(model: str, *usages: dict[str, int]) -> str:
 
 
 # ---------------------------------------------------------------- cards
-def format_card(card: StockCard) -> str:
+def format_card(card: StockCard, from_episode: bool = True) -> str:
+    """One card as text. A card looked up by ticker has no host, so it prints no host view."""
     mention = card.mention
     head = f"■ {mention.name}"
-    if mention.ticker:
+    if mention.ticker and mention.ticker != mention.name:
         head += f" {mention.ticker}"
     if mention.market:
         head += f"（{MARKET[mention.market]}）"
-    head += f"　主持人：{VIEW[mention.sentiment]}"
+    if from_episode:
+        head += f"　主持人：{VIEW[mention.sentiment]}"
     lines = [head]
     if mention.quote:
         lines.append(f"  「{mention.quote}」")
