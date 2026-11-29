@@ -42,7 +42,8 @@ def test_matches_skill_formulas_with_estimates():
     assert n.roic == pytest.approx(0.26666666666666666)
     assert n.spread == pytest.approx(0.19166666666666665)
     assert n.wacc == 0.075
-    assert n.scenario_roic == pytest.approx({"trough": 0.048 * 2000 / 900, "mid": 0.072 * 2000 / 900, "peak": 0.104 * 2000 / 900})
+    # The estimated peak margin (13%) is under today's 15%, so the peak scenario uses 15% (0.12 after tax).
+    assert n.scenario_roic == pytest.approx({"trough": 0.048 * 2000 / 900, "mid": 0.072 * 2000 / 900, "peak": 0.12 * 2000 / 900})
     assert n.market_cap == pytest.approx(600.0)
     assert n.enterprise_value == pytest.approx(750.0)
     assert n.eps_annualized == pytest.approx(12.0)
@@ -253,9 +254,38 @@ def test_without_revenue_there_is_no_margin():
     assert compute_card_numbers(financials(revenue=0.0, operating_income=0.0), price=120.0).operating_margin is None
 
 
+def test_a_peak_margin_below_todays_is_raised_to_todays():
+    # Today's margin is 15%. An estimated "best year" of 10% cannot be below it, so the peak uses 15%.
+    n = compute_card_numbers(financials(), price=120.0, estimates=estimates(scenario_opm={"trough": 0.03, "mid": 0.06, "peak": 0.10}))
+    assert n.scenario_roic["peak"] == pytest.approx(n.roic)
+    assert n.peak_margin_raised is True
+    assert n.scenario_roic["trough"] < n.scenario_roic["mid"] < n.scenario_roic["peak"]
+
+
+def test_a_peak_margin_above_todays_is_left_alone():
+    n = compute_card_numbers(financials(), price=120.0, estimates=estimates(scenario_opm={"trough": 0.05, "mid": 0.15, "peak": 0.30}))
+    assert n.scenario_roic["peak"] == pytest.approx(2 * n.roic)
+    assert n.peak_margin_raised is False
+
+
+def test_a_peak_equal_to_todays_margin_is_not_called_raised():
+    n = compute_card_numbers(financials(), price=120.0, estimates=estimates(scenario_opm={"trough": 0.05, "mid": 0.1, "peak": 0.15}))
+    assert n.peak_margin_raised is False
+
+
+def test_only_the_peak_is_raised_not_the_other_scenarios():
+    low = estimates(scenario_opm={"trough": 0.20, "mid": 0.20, "peak": 0.10})  # trough and mid above today's 15%
+    n = compute_card_numbers(financials(), price=120.0, estimates=low)
+    assert n.scenario_roic["trough"] == pytest.approx(0.20 * 0.8 * 2000 / 900)
+    assert n.scenario_roic["peak"] == pytest.approx(n.roic)
+
+
+def test_nothing_is_raised_without_estimates_or_a_margin():
+    assert compute_card_numbers(financials(), price=120.0).peak_margin_raised is False
+    assert compute_card_numbers(financials(revenue=0.0, operating_income=0.0), price=120.0, estimates=estimates()).peak_margin_raised is False
+
+
 def test_the_peak_scenario_is_not_capped_at_the_current_roic():
-    # Today's margin is 15%. A 30% peak must give a peak ROIC above today's, and a 10% peak one below it.
+    # Today's margin is 15%. A 30% peak must give a peak ROIC above today's.
     high = compute_card_numbers(financials(), price=120.0, estimates=estimates(scenario_opm={"trough": 0.05, "mid": 0.15, "peak": 0.30}))
-    low = compute_card_numbers(financials(), price=120.0, estimates=estimates(scenario_opm={"trough": 0.03, "mid": 0.06, "peak": 0.10}))
     assert high.scenario_roic["peak"] == pytest.approx(2 * high.roic)
-    assert low.scenario_roic["peak"] < low.roic

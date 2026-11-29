@@ -73,6 +73,8 @@ class CardNumbers(_Base):
     wacc: float
     spread: float | None = None
     scenario_roic: dict[str, float] = Field(default_factory=dict)
+    # True when Claude's peak margin was below today's, so the peak scenario used today's margin.
+    peak_margin_raised: bool = False
     required_nopat: float | None = None  # NOPAT the current price implies
     required_vs_current_x: float | None = None
     # True when the figures use Estimates. Then ``estimated_fields`` names which ones, so the

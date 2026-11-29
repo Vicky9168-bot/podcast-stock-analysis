@@ -107,6 +107,15 @@ def test_the_judgment_the_quote_and_the_blind_spots_are_on_the_page():
         assert text in html
 
 
+def test_a_raised_peak_scenario_is_explained_on_the_card():
+    card = tw_card()
+    payload = card.model_dump()
+    payload["numbers"].update({"peak_margin_raised": True, "operating_margin": 0.58})
+    html = build_html([saved(cards=[StockCard.model_validate(payload)])], "2026-11-29")
+    assert "高點情境取目前營業利益率 58.0%（Claude 估計的高點低於現況）" in html
+    assert "高點情境取目前營業利益率" not in build_html([saved(cards=[card])], "2026-11-29")
+
+
 def test_a_card_without_numbers_shows_why_and_no_detail_block():
     html = build_html([saved(cards=[unsupported_card()])], "2026-11-29")
     assert "三星電子" in html and "外國" in html

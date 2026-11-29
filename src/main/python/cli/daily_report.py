@@ -227,8 +227,13 @@ def _card(card: StockCard) -> str:
         f'<span class="tag">股價 {numbers.price:,.2f}</span></header>'
     )
     quote = f'<p class="quote">「{_e(mention.quote)}」</p>' if mention.quote else ""
+    raised = (
+        f'<p class="note-line">高點情境取目前營業利益率 {_pct(numbers.operating_margin)}（Claude 估計的高點低於現況）</p>'
+        if numbers.peak_margin_raised
+        else ""
+    )
     note = f'<p class="note-line">{_e(card.note)}</p>' if card.note else ""
-    return f'<section class="card">{header}{quote}<dl class="m">{"".join(rows)}</dl>{_judgment(card)}{note}</section>'
+    return f'<section class="card">{header}{quote}<dl class="m">{"".join(rows)}</dl>{raised}{_judgment(card)}{note}</section>'
 
 
 def _judgment(card: StockCard) -> str:

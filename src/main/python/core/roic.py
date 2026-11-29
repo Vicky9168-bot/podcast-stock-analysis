@@ -79,12 +79,19 @@ def compute_card_numbers(
     # Scenarios use the same cash-netted capital as ``roic``, so the two are comparable. (The
     # skill's script divides by capital before cash, which made the scenarios look far lower.)
     scenario_roic: dict[str, float] = {}
+    operating_margin = financials.operating_income / financials.revenue if financials.revenue > 0 else None
+    peak_margin_raised = False
     if estimates and capital > 0:
         capital_turn = financials.revenue * 4 / quarters / capital
         margins = estimates.scenario_opm
+        # A "best year" below this year is a contradiction: when Claude's peak margin is under today's,
+        # the peak scenario uses today's margin instead (and the card says so).
+        peak_margin = margins.peak
+        if operating_margin is not None and operating_margin > peak_margin:
+            peak_margin, peak_margin_raised = operating_margin, True
         scenario_roic = {
             name: margin * (1 - tax_rate) * capital_turn
-            for name, margin in (("trough", margins.trough), ("mid", margins.mid), ("peak", margins.peak))
+            for name, margin in (("trough", margins.trough), ("mid", margins.mid), ("peak", peak_margin))
         }
 
     market_cap = price * financials.shares_m / 100  # 億元
@@ -104,7 +111,7 @@ def compute_card_numbers(
         "pe_annualized": pe,
         "pb": pb,
         "nopat_annualized": nopat,
-        "operating_margin": financials.operating_income / financials.revenue if financials.revenue > 0 else None,
+        "operating_margin": operating_margin,
         "invested_capital": capital,
         "interest_debt": debt,
         "cash": cash,
@@ -112,6 +119,7 @@ def compute_card_numbers(
         "wacc": wacc,
         "spread": spread,
         "scenario_roic": scenario_roic,
+        "peak_margin_raised": peak_margin_raised,
         "required_nopat": required_nopat,
         "required_vs_current_x": required_nopat / nopat if nopat > 0 else None,
         "incomplete": estimates is None and not reported,

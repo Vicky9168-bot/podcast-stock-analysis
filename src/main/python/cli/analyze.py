@@ -336,6 +336,10 @@ def format_card(card: StockCard, from_episode: bool = True) -> str:
     if card.estimates:
         given = card.estimates
         margins = given.scenario_opm
+        if numbers.peak_margin_raised:
+            lines.append(
+                f"  （Claude 估的高點營業利益率 {_pct(margins.peak)} 低於現況，高點情境改取現況 {_pct(numbers.operating_margin)}）"
+            )
         reported = numbers.interest_debt is not None and "invested_capital" not in estimated
         if reported:
             leases = "含租賃" if numbers.currency == "USD" else "不含租賃"

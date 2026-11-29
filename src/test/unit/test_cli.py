@@ -369,6 +369,15 @@ def test_a_taiwan_card_with_official_debt_says_leases_are_not_in_it():
     assert "含租賃）" not in text.replace("不含租賃", "")
 
 
+def test_a_raised_peak_scenario_is_explained_on_the_card():
+    payload = ready_card().model_dump()
+    payload["numbers"].update({"peak_margin_raised": True, "operating_margin": 0.58})
+    payload["estimates"] = {"interest_debt": 1.0, "cash": 1.0, "wacc": 0.08, "scenario_opm": {"trough": 0.3, "mid": 0.4, "peak": 0.5}}
+    text = format_card(StockCard.model_validate(payload))
+    assert "Claude 估的高點營業利益率 50.0% 低於現況，高點情境改取現況 58.0%" in text
+    assert "改取現況" not in format_card(ready_card())
+
+
 def test_default_builder_adds_finmind_only_with_a_token(tmp_path):
     with_token = default_builder(Settings(anthropic_api_key="sk-ant-test", finmind_api_token="fm-token", output_dir=tmp_path))
     without = default_builder(Settings(anthropic_api_key="sk-ant-test", output_dir=tmp_path))

@@ -621,6 +621,9 @@ function numbersView(n) {
       officialDebtAndCash(n) ? metric("官方現金", money(n.cash)) : null,
       metric("現金流", "資料不足", { unavailable: true }),
     ),
+    n.peak_margin_raised
+      ? h("p", { class: "caveat" }, `高點情境取目前營業利益率 ${pct(n.operating_margin)}（Claude 估計的高點低於現況）`)
+      : null,
     n.incomplete ? h("p", { class: "caveat" }, "沒有取得有息負債與現金的估計，ROIC 只用權益計算，可能偏高。") : null,
   ];
 }

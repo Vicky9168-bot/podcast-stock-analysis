@@ -63,7 +63,7 @@ JUDGMENT_SYSTEM = """你是依 Vincent 商用課程 ROIC 框架（Economics × D
 規則：
 - 全部使用繁體中文，寫成能直接放進卡片的精簡短句；各欄位有長度限制。
 - 數字以輸入提供的為準，不要自己重新計算，也不要編造輸入沒有的數字。
-- 能不能說「現況接近景氣高點」，只看輸入裡「目前營業利益率相對估計高點」那一行：明顯低於就不可以說現況在高點；已達或超過時，要說明這是依估計的高點得出，仍屬估計。不可以只因為 ROIC 和某個情境 ROIC 數字相近就說現況是景氣高點。
+- 能不能說「現況接近景氣高點」，只看輸入裡「目前營業利益率相對估計高點」那一行：明顯低於就不可以說現況在高點；已達或超過時，要說明這是依估計的高點得出，仍屬估計。不可以只因為 ROIC 和某個情境 ROIC 數字相近就說現況是景氣高點。輸入說高點情境已改取目前營業利益率時，只能說現況已是估計中的高檔，不可以寫成現況之外還有高點空間。
 - 標示為「估計」的數字要在文字裡視為估計，不可當成確定的事實。
 - 沒有現金流資料，不要推測現金流的數值或品質。
 - Economics：ROIC 與 spread 代表什麼、高低的可能來源。Duration：高報酬能撐多久、再投資空間。Governance：資本配置與利益結構，只寫你有把握的部分。
@@ -338,6 +338,11 @@ def _judgment_prompt(card: StockCard, company: CompanyData) -> str:
             f"中位 {margins.mid:.1%}、高點 {margins.peak:.1%}"
         )
         lines.append(f"- 目前營業利益率相對估計高點：{_against_peak(numbers.operating_margin, margins.peak)}")
+        if numbers.peak_margin_raised:
+            lines.append(
+                f"- 高點情境 ROIC 已改取目前營業利益率 {numbers.operating_margin:.1%}（Claude 估計的高點低於現況），"
+                "所以高點 ROIC 等於現況，並非另有高點"
+            )
     if numbers.uses_estimates:
         lines.append(f"- 注意：以下數字用到估計值，不是官方資料：{'、'.join(numbers.estimated_fields)}")
     if numbers.incomplete:

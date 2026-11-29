@@ -607,6 +607,28 @@ def test_the_judgment_prompt_states_where_today_stands_against_the_estimated_pea
     assert f"目前營業利益率相對估計高點：{wording}" in prompt
 
 
+def test_the_judgment_prompt_says_when_the_peak_scenario_was_raised_to_today():
+    provider, _ = make_provider()
+    margin = margin_of(provider, "2330")
+    claude = FakeClaude([reply(batch_with_peak("2330", margin * 0.9))], [reply(judgment())])
+    make_builder(provider, claude).build_cards([mention("台積電")])
+    prompt = claude.calls_for(Judgment)[0]["messages"][0]["content"]
+    assert f"高點情境 ROIC 已改取目前營業利益率 {margin:.1%}" in prompt
+    assert "並非另有高點" in prompt
+
+
+def test_the_judgment_prompt_is_silent_when_the_peak_was_not_raised():
+    provider, _ = make_provider()
+    margin = margin_of(provider, "2330")
+    claude = FakeClaude([reply(batch_with_peak("2330", margin * 1.2))], [reply(judgment())])
+    make_builder(provider, claude).build_cards([mention("台積電")])
+    assert "已改取目前營業利益率" not in claude.calls_for(Judgment)[0]["messages"][0]["content"]
+
+
+def test_the_judgment_rules_say_how_to_describe_a_raised_peak():
+    assert "已改取目前營業利益率" in claude_system(Judgment)
+
+
 def test_the_judgment_rules_forbid_calling_today_a_peak_just_because_two_roic_numbers_match():
     system = claude_system(Judgment)
     assert "只看輸入裡「目前營業利益率相對估計高點」" in system

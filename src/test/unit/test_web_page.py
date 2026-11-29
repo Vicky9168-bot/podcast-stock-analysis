@@ -185,6 +185,13 @@ def test_us_card_shows_the_official_debt_and_cash_not_claudes_guess():
     assert "資金成本 WACC 9.0% 估" in text  # the ratios are still Claude's estimates
 
 
+def test_a_raised_peak_scenario_is_explained_on_the_card():
+    card = card_with("TWD", reported=True)
+    card["numbers"].update({"peak_margin_raised": True, "operating_margin": 0.58})
+    assert "高點情境取目前營業利益率 58.0%（Claude 估計的高點低於現況）" in render_detail(card)
+    assert "高點情境取目前營業利益率" not in render_detail(card_with("TWD", reported=True))
+
+
 def test_taiwan_card_with_official_debt_says_leases_are_not_in_it():
     card = card_with("TWD", reported=True)
     text = render_detail(card)
