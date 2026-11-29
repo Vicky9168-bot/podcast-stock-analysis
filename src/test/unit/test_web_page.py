@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 import subprocess
@@ -112,3 +113,80 @@ def test_script_has_valid_syntax():
 def test_page_declares_its_language_and_a_viewport():
     assert '<html lang="zh-Hant">' in INDEX
     assert 'name="viewport"' in INDEX
+
+
+# ---------------------------------------------------------------- how a card's numbers read
+RENDER_HARNESS = r"""
+const fs = require("fs"), vm = require("vm");
+class Node_ {
+  constructor(tag) { this.tag = tag; this.children = []; this.className = ""; this.attrs = {}; this.hidden = false; }
+  append(...kids) { this.children.push(...kids); }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  addEventListener() {}
+  get textContent() { return this.children.map((c) => (typeof c === "string" ? c : c.textContent)).join(" "); }
+}
+const sandbox = {
+  document: { createElement: (t) => new Node_(t), createTextNode: (s) => String(s), getElementById: () => new Node_("x") },
+  window: { addEventListener() {} },
+  location: { hash: "" },
+  fetch: () => Promise.reject(new Error("offline")),
+  setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {},
+};
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8").replace(/^init\(\);$/m, ""), sandbox);  // do not start the page
+const card = JSON.parse(fs.readFileSync(0, "utf8"));
+const out = vm.runInContext("(card) => stockDetail(card).textContent", sandbox)(card);
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+def render_detail(card):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    result = subprocess.run(
+        [node, "-e", RENDER_HARNESS, str(WEB_DIR / "app.js")],
+        input=json.dumps(card), capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return re.sub(r"\s+", " ", json.loads(result.stdout))
+
+
+def card_with(currency, reported):
+    numbers = {
+        "currency": currency, "roic": 0.2, "wacc": 0.09, "spread": 0.11, "nopat_annualized": 1997.0,
+        "invested_capital": 2071.0, "market_cap": 36268.0, "enterprise_value": 35672.0, "eps_annualized": 2.0,
+        "pe_annualized": 16.1, "pb": 13.6, "required_vs_current_x": 1.3, "scenario_roic": {},
+        "interest_debt": 381.0, "cash": 977.0, "incomplete": False,
+        "estimated_fields": ["wacc", "spread", "required_nopat", "required_vs_current_x", "scenario_roic"]
+        + ([] if reported else ["invested_capital", "enterprise_value", "roic"]),
+    }
+    estimates = {
+        "interest_debt": 111.0, "cash": 222.0, "wacc": 0.09,
+        "scenario_opm": {"trough": 0.3, "mid": 0.5, "peak": 0.6},
+    }
+    return {
+        "mention": {"quote": "q"}, "status": "ready", "note": "", "numbers": numbers, "estimates": estimates,
+        "judgment": None,
+    }
+
+
+def test_us_card_amounts_are_in_usd_yi():
+    text = render_detail(card_with("USD", reported=True))
+    assert "36,268 億美元" in text
+    assert "2,071 億美元" in text
+
+
+def test_us_card_shows_the_official_debt_and_cash_not_claudes_guess():
+    text = render_detail(card_with("USD", reported=True))
+    assert "官方有息負債（含租賃） 381 億美元" in text
+    assert "官方現金 977 億美元" in text
+    assert "111" not in text and "222" not in text  # Claude's own debt/cash are not the ones used
+    assert "資金成本 WACC 9.0% 估" in text  # the ratios are still Claude's estimates
+
+
+def test_taiwan_card_keeps_the_plain_yi_unit_and_claudes_debt_and_cash():
+    text = render_detail(card_with("TWD", reported=False))
+    assert "36,268 億" in text and "美元" not in text
+    assert "官方有息負債" not in text and "官方現金" not in text
+    assert "111 億" in text and "222 億" in text

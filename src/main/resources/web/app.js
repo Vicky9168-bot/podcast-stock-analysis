@@ -83,7 +83,10 @@ const nf = (v, digits = 0) =>
   isFiniteNumber(v) ? v.toLocaleString("zh-TW", { minimumFractionDigits: digits, maximumFractionDigits: digits }) : "—";
 const pct = (v, digits = 1) => (isFiniteNumber(v) ? `${(v * 100).toFixed(digits)}%` : "—");
 const signedPct = (v) => (isFiniteNumber(v) ? `${v > 0 ? "+" : ""}${(v * 100).toFixed(1)}%` : "—");
-const yi = (v) => (isFiniteNumber(v) ? `${nf(v)} 億` : "—");
+const yi = (v, unit = "億") => (isFiniteNumber(v) ? `${nf(v)} ${unit}` : "—");
+const unitOf = (currency) => (currency === "USD" ? "億美元" : "億");
+// Debt and cash are the filing's own figures (not Claude's guess) when the numbers do not mark them estimated.
+const officialDebtAndCash = (n) => isFiniteNumber(n.interest_debt) && !n.estimated_fields.includes("invested_capital");
 const ratio = (v) => (isFiniteNumber(v) ? `${nf(v, 1)} 倍` : "—");
 
 function formatTime(seconds) {
@@ -579,7 +582,7 @@ function stockDetail(card) {
   if (mention.quote) parts.push(h("p", { class: "quote" }, `「${mention.quote}」`));
   if (card.note) parts.push(h("p", { class: "card-note" }, card.note));
   if (numbers) parts.push(numbersView(numbers));
-  if (estimates) parts.push(estimatesView(estimates));
+  if (estimates) parts.push(estimatesView(estimates, numbers && officialDebtAndCash(numbers), unitOf(numbers?.currency)));
   if (judgment) parts.push(judgmentView(judgment));
   if (!numbers && !card.note) parts.push(h("p", { class: "card-note" }, STATUS_TEXT[card.status] || "還沒有資料。"));
   return h("div", { class: "detail" }, parts);
@@ -587,6 +590,8 @@ function stockDetail(card) {
 
 function numbersView(n) {
   const est = new Set(n.estimated_fields);
+  const unit = unitOf(n.currency);
+  const money = (v) => yi(v, unit);
   const scenarios = Object.entries(n.scenario_roic || {});
   return [
     h("h4", {}, "數字"),
@@ -604,28 +609,30 @@ function numbersView(n) {
       metric("ROIC", pct(n.roic), { estimated: est.has("roic") }),
       metric("資金成本 WACC", pct(n.wacc), { estimated: est.has("wacc") }),
       metric("與資金成本的差", signedPct(n.spread), { estimated: est.has("spread") }),
-      metric("年化稅後營業利益", yi(n.nopat_annualized)),
-      metric("投入資本", yi(n.invested_capital), { estimated: est.has("invested_capital") }),
-      metric("市值", yi(n.market_cap)),
-      metric("企業價值", yi(n.enterprise_value), { estimated: est.has("enterprise_value") }),
+      metric("年化稅後營業利益", money(n.nopat_annualized)),
+      metric("投入資本", money(n.invested_capital), { estimated: est.has("invested_capital") }),
+      metric("市值", money(n.market_cap)),
+      metric("企業價值", money(n.enterprise_value), { estimated: est.has("enterprise_value") }),
       metric("EPS（年化）", nf(n.eps_annualized, 2)),
       metric("本益比（年化）", ratio(n.pe_annualized)),
       metric("股價淨值比", ratio(n.pb)),
       metric("現價隱含的獲利是目前的", ratio(n.required_vs_current_x), { estimated: est.has("required_vs_current_x") }),
+      officialDebtAndCash(n) ? metric("官方有息負債（含租賃）", money(n.interest_debt)) : null,
+      officialDebtAndCash(n) ? metric("官方現金", money(n.cash)) : null,
       metric("現金流", "資料不足", { unavailable: true }),
     ),
     n.incomplete ? h("p", { class: "caveat" }, "沒有取得有息負債與現金的估計，ROIC 只用權益計算，可能偏高。") : null,
   ];
 }
 
-function estimatesView(e) {
+function estimatesView(e, official, unit) {
   return [
-    h("h4", {}, "估計值（官方財報沒有，由 Claude 估計）"),
+    h("h4", {}, official ? "估計值（比率由 Claude 估計）" : "估計值（官方財報沒有，由 Claude 估計）"),
     h(
       "dl",
       { class: "metrics" },
-      metric("有息負債", yi(e.interest_debt), { estimated: true }),
-      metric("現金", yi(e.cash), { estimated: true }),
+      official ? null : metric("有息負債", yi(e.interest_debt, unit), { estimated: true }),
+      official ? null : metric("現金", yi(e.cash, unit), { estimated: true }),
       metric("資金成本 WACC", pct(e.wacc), { estimated: true }),
       metric("營業利益率：谷底", pct(e.scenario_opm.trough), { estimated: true }),
       metric("營業利益率：中位", pct(e.scenario_opm.mid), { estimated: true }),
