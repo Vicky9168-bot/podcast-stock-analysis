@@ -4,9 +4,12 @@
     python src/main/python/cli/analyze.py <youtube-link> --estimate
     python src/main/python/cli/analyze.py <youtube-link> --refresh
     python src/main/python/cli/analyze.py --stock AAPL MSFT
+    python src/main/python/cli/analyze.py --report [DATE|all]
 
 ``--stock`` skips YouTube: it looks the US tickers up directly (needs FMP_API_KEY) and has Claude
 fill in the cost of capital and write the judgment text. Nothing is saved for it.
+
+``--report`` writes a PDF summary of the saved results (see ``cli/daily_report.py``). It is free.
 
 A finished run is saved under output/results/<video id>.json. Running the same video again reads
 that file and spends nothing; ``--refresh`` ignores it and pays for a new run.
@@ -19,7 +22,7 @@ import argparse
 import json
 import re
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TextIO
@@ -36,6 +39,7 @@ from core.structured_output import ClaudeRequestError  # noqa: E402
 from models.analysis_data import MentionedStock  # noqa: E402
 from models.stock_card_data import StockCard  # noqa: E402
 from models.transcript_data import format_timestamp  # noqa: E402
+from models.video_data import VideoInfo  # noqa: E402
 from providers.finmind import FinmindProvider  # noqa: E402
 from providers.fmp import FmpProvider  # noqa: E402
 from providers.twse import TwseProvider  # noqa: E402
@@ -76,6 +80,8 @@ def main(
     youtube_factory: Callable[[], YoutubeService] = YoutubeService,
     finder_factory: Callable[[Settings], StockFinder] = create_stock_finder,
     builder_factory: Callable[[Settings], CardBuilder] | None = None,
+    render: Callable[[str, Path], None] | None = None,
+    today: Callable[[], date] = date.today,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -85,10 +91,14 @@ def main(
     parser.add_argument("--stock", nargs="+", metavar="TICKER", help="look up US tickers directly, e.g. AAPL MSFT")
     parser.add_argument("--estimate", action="store_true", help="only count tokens and print the expected cost")
     parser.add_argument("--refresh", action="store_true", help="ignore the saved result and run (and pay) again")
+    parser.add_argument(
+        "--report", nargs="?", const="today", type=_report_day, metavar="DATE|all",
+        help="write a PDF of the saved results from a day (default today, YYYY-MM-DD) or all",
+    )
     args = parser.parse_args(argv)
-    if (args.url is None) == (args.stock is None):
-        parser.error("give either a YouTube link or --stock with tickers")
-    if args.stock and (args.estimate or args.refresh):
+    if (args.url is not None) + (args.stock is not None) + (args.report is not None) != 1:
+        parser.error("give one of: a YouTube link, --stock with tickers, or --report")
+    if (args.stock or args.report) and (args.estimate or args.refresh):
         parser.error("--estimate and --refresh only apply to a YouTube link")
     if args.stock and not all(TICKER.fullmatch(symbol) for symbol in args.stock):
         parser.error("--stock takes plain US tickers such as AAPL or BRK.B")
@@ -98,6 +108,10 @@ def main(
     except ConfigError as exc:
         print(f"Cannot start: {exc}", file=err)
         return 1
+    if args.report:
+        from cli import daily_report  # imported here: it imports this module for the shared formatting
+
+        return daily_report.run_report(args.report, settings, render or daily_report.render_pdf, today, out, err)
     if args.stock:
         return run_stocks(args.stock, settings, builder_factory or default_builder, out, err)
 
@@ -146,10 +160,20 @@ def main(
         name: finder.total_usage[name] + builder.total_usage[name] for name in ("input_tokens", "output_tokens")
     }
     print("\n" + format_cost(settings.claude_model, usage), file=out)
-    path = save_result(results_dir, info.video_id, settings.claude_model, caption_line, usage, cards, err)
+    path = save_result(results_dir, info.video_id, settings.claude_model, caption_line, usage, cards, err, info)
     if path:
         print(f"已存檔：{path}（同一部影片再跑會直接讀檔；要重算請加 --refresh）", file=out)
     return 0
+
+
+def _report_day(text: str) -> str:
+    """The value of --report: "all", or a date such as 2026-11-29. Anything else is a usage error."""
+    if text in ("all", "today"):  # "today" is what a bare --report stands for
+        return text
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a date like 2026-11-29 or 'all'") from None
 
 
 def run_stocks(
@@ -176,11 +200,18 @@ def run_stocks(
 # ---------------------------------------------------------------- saved results
 def save_result(
     results_dir: Path, video_id: str, model: str, caption_line: str, usage: dict[str, int],
-    cards: list[StockCard], err: TextIO,
+    cards: list[StockCard], err: TextIO, info: VideoInfo | None = None,
 ) -> Path | None:
     """Write the finished run to disk. A failed write only warns: the cards were already printed."""
     payload = {
         "video_id": video_id,
+        **(
+            {
+                "title": info.title, "channel": info.channel,
+                "upload_date": info.upload_date.isoformat() if info.upload_date else None, "url": info.url,
+            }
+            if info else {}
+        ),
         "model": model,
         "saved_at": datetime.now().isoformat(timespec="seconds"),
         "caption_line": caption_line,

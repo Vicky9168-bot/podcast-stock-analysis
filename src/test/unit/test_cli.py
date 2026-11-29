@@ -1,3 +1,4 @@
+import json
 import io
 import subprocess
 import sys
@@ -472,3 +473,84 @@ def test_stock_rejects_bad_combinations_before_spending_anything(argv):
     with pytest.raises(SystemExit) as exc:
         Run(argv)
     assert exc.value.code == 2
+
+
+# ---------------------------------------------------------------- --report: a PDF of what was saved
+class ReportRun:
+    def __init__(self, argv, render_error=None, saved_files=()):
+        from datetime import date as _date
+
+        results = OUTPUT["dir"] / "results"
+        results.mkdir(exist_ok=True)
+        for name, saved_at in saved_files:
+            payload = {
+                "video_id": name, "model": "claude-sonnet-5-5", "saved_at": saved_at, "caption_line": "字幕：1 句",
+                "usage": {"input_tokens": 1000, "output_tokens": 500}, "title": f"節目 {name}", "channel": "頻道",
+                "cards": [ready_card().model_dump(mode="json")],
+            }
+            (results / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        self.rendered = []
+        self.youtube = FakeYoutube()
+        self.out, self.err = io.StringIO(), io.StringIO()
+
+        def render(html, path):
+            if render_error:
+                raise render_error
+            self.rendered.append((html, path))
+
+        self.code = main(
+            argv, load=lambda: settings(), youtube_factory=lambda: self.youtube,
+            finder_factory=lambda _s: pytest.fail("--report must not look for stocks"),
+            builder_factory=lambda _s: pytest.fail("--report must not build cards"),
+            render=render, today=lambda: _date(2026, 11, 29), out=self.out, err=self.err,
+        )
+
+
+def test_report_makes_the_pdf_of_todays_saved_results_without_spending_anything():
+    run = ReportRun(["--report"], saved_files=[("a", "2026-11-29T10:00:00"), ("b", "2026-11-28T10:00:00")])
+    assert run.code == 0
+    (html, path), = run.rendered
+    assert path == OUTPUT["dir"] / "reports" / "summary_2026-11-29.pdf"
+    assert "節目 a" in html and "節目 b" not in html
+    assert str(path) in run.out.getvalue()
+    assert run.youtube.urls == []
+
+
+def test_report_for_a_given_day_and_for_all():
+    both = [("a", "2026-11-29T10:00:00"), ("b", "2026-11-28T10:00:00")]
+    day = ReportRun(["--report", "2026-11-28"], saved_files=both)
+    assert day.rendered[0][1].name == "summary_2026-11-28.pdf" and "節目 b" in day.rendered[0][0]
+    everything = ReportRun(["--report", "all"], saved_files=both)
+    assert everything.rendered[0][1].name == "summary_all.pdf"
+    assert "節目 a" in everything.rendered[0][0] and "節目 b" in everything.rendered[0][0]
+
+
+def test_report_with_nothing_saved_that_day_says_so_and_makes_no_file():
+    run = ReportRun(["--report"], saved_files=[("b", "2026-11-28T10:00:00")])
+    assert run.code == 1
+    assert "2026-11-29" in run.err.getvalue() and "沒有" in run.err.getvalue()
+    assert run.rendered == []
+
+
+def test_report_failure_is_reported_not_raised():
+    from cli.daily_report import ReportError
+
+    run = ReportRun(["--report", "all"], render_error=ReportError("找不到 Chrome"), saved_files=[("a", "2026-11-29T10:00:00")])
+    assert run.code == 1
+    assert "找不到 Chrome" in run.err.getvalue()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [[URL, "--report"], ["--report", "--stock", "AAPL"], ["--report", "--estimate"], ["--report", "--refresh"], ["--report", "yesterday"]],
+)
+def test_report_rejects_bad_combinations_and_dates(argv):
+    with pytest.raises(SystemExit) as exc:
+        ReportRun(argv)
+    assert exc.value.code == 2
+
+
+def test_a_finished_run_keeps_the_video_title_so_the_report_can_show_it():
+    run = Run([URL], finder=FakeFinder(stocks=["台積電"]))
+    saved = json.loads((OUTPUT["dir"] / "results" / "abc123.json").read_text(encoding="utf-8"))
+    assert (saved["title"], saved["channel"], saved["upload_date"], saved["url"]) == ("早晨財經速解讀", "財經皓角", "2026-11-27", URL)
